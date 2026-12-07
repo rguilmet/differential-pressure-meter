@@ -867,7 +867,7 @@ static void list_storage_dir(fs::FS *fs, const char *path)
 static void handle_cli_line(const char *cmd)
 {
     if (strcasecmp(cmd, "HELP") == 0) {
-        dpm_log_printf("[CLI] Commands: STATUS | SCAN | ZERO | RST | SHOT | TILE <0..6> | LOG | SNAP | WIFI | SETTIME YYYY-MM-DD HH:MM:SS | LS\n");
+        dpm_log_printf("[CLI] Commands: STATUS | SCAN | ZERO | RST | SHOT | TILE <0..6> | LOG | SNAP | WIFI | SETTIME YYYY-MM-DD HH:MM:SS | LS | TOUCH | TOUCH DBG | PCLK <MHz> | FBCHK <y0> <y1>\n");
     } else if (strcasecmp(cmd, "STATUS") == 0) {
         DpmSnapshot_t s;
         dpm_get_snapshot(&s);
@@ -922,6 +922,22 @@ static void handle_cli_line(const char *cmd)
             xSemaphoreGive(g_dpm_fs_mux);
         } else {
             dpm_log_printf("[LS ERR] FS mutex busy\n");
+        }
+    } else if (strcasecmp(cmd, "TOUCH") == 0) {
+        display_28b_log_touch_diag();
+    } else if (strcasecmp(cmd, "TOUCH DBG") == 0) {
+        static bool s_cli_touch_dbg = false;
+        s_cli_touch_dbg = !s_cli_touch_dbg;
+        display_28b_set_touch_debug(s_cli_touch_dbg);
+    } else if (strncasecmp(cmd, "PCLK ", 5) == 0) {
+        int mhz = atoi(cmd + 5);
+        display_28b_set_pclk((uint32_t)mhz * 1000000U);
+    } else if (strncasecmp(cmd, "FBCHK ", 6) == 0) {
+        unsigned y0 = 0U, y1 = 0U;
+        if (sscanf(cmd + 6, "%u %u", &y0, &y1) == 2) {
+            display_28b_fb_check_rows((uint16_t)y0, (uint16_t)y1);
+        } else {
+            dpm_log_printf("[CLI ERR] Usage: FBCHK <y0> <y1>\n");
         }
     } else if (strncasecmp(cmd, "TILE ", 5) == 0) {
         int idx = atoi(cmd + 5);
@@ -1019,14 +1035,19 @@ void setup()
 
     // 5. Load atomic JSON settings (SD_MMC preferred, FFat fallback)
     dpm_settings_load();
+    display_28b_restart_rgb();
 
     // 6. Initialize onboard sensors (PCF85063 w/ OS flag check, QMI8658C, GPIO 4 ADC)
     dpm_sensors_log_i2c0_scan();
     dpm_sensors_init();
 
-    // Start diagnostic serial SD file logger if enabled
+    // Start diagnostic serial SD file logger only when MicroSD is mounted (prevents FFat SPI flash stalls on RGB LCD)
     if (g_dpm_settings.serial_log_enabled) {
-        dpm_storage_start_serial_log();
+        if (dpm_storage_is_sd_mounted()) {
+            dpm_storage_start_serial_log();
+        } else {
+            dpm_log_printf("[STORAGE] Serial file log skipped on FFat (insert SD card for continuous serial log)\n");
+        }
     }
 
     // 7. Probe external pluggable I2C0 sensors (all non-fatal!)

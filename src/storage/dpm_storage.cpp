@@ -22,10 +22,11 @@ static bool            s_csv_inited     = false;
 static DpmLogMode_t    s_csv_mode       = DPM_LOG_MODE_PRESSURE;
 static uint32_t        s_csv_samples    = 0U;
 static uint32_t        s_snapshot_count = 0U;
-static uint64_t        s_sd_free_mb     = 0ULL;
-static uint64_t        s_sd_total_mb    = 0ULL;
-static uint64_t        s_ffat_free_kb   = 0ULL;
-static uint32_t        s_last_space_ms  = 0U;
+static uint64_t        s_sd_free_mb       = 0ULL;
+static uint64_t        s_sd_total_mb      = 0ULL;
+static uint64_t        s_ffat_free_kb     = 0ULL;
+static uint32_t        s_last_space_ms    = 0U;
+static volatile bool   s_ffat_space_dirty = true;
 
 static const char *kHdrPressure =
     "timestamp_iso,uptime_ms,preset,dp_raw_pa,dp_tare_pa,dp_avg_pa,dp_min_pa,dp_max_pa,"
@@ -71,7 +72,12 @@ static void refresh_space_cache_locked(void)
         s_sd_total_mb = 0ULL;
         s_sd_free_mb = 0ULL;
     }
-    s_ffat_free_kb = s_ffat_mounted ? (FFat.freeBytes() / 1024ULL) : 0ULL;
+    if (s_ffat_mounted && s_ffat_space_dirty) {
+        s_ffat_free_kb = FFat.freeBytes() / 1024ULL;
+        s_ffat_space_dirty = false;
+    } else if (!s_ffat_mounted) {
+        s_ffat_free_kb = 0ULL;
+    }
     s_last_space_ms = millis();
 }
 
@@ -147,7 +153,11 @@ extern "C" void dpm_storage_mount(esp_io_expander_handle_t io_expander)
         fic_fs_register_fallback(&fb);
     }
 
+    s_ffat_space_dirty = true;
     refresh_space_cache_locked();
+    if (s_ffat_mounted) {
+        display_28b_restart_rgb();
+    }
     if (s_sd_mounted) {
         dpm_log_printf("[STORAGE] SD_MMC 1-bit MOUNTED (total=%llu MB, free=%llu MB)\n",
                        (unsigned long long)s_sd_total_mb,
@@ -184,6 +194,11 @@ extern "C" void dpm_storage_get_space(uint64_t *sd_free_mb, uint64_t *sd_total_m
     if (sd_free_mb)   *sd_free_mb   = s_sd_free_mb;
     if (sd_total_mb)  *sd_total_mb  = s_sd_total_mb;
     if (ffat_free_kb) *ffat_free_kb = s_ffat_free_kb;
+}
+
+extern "C" void dpm_storage_mark_ffat_space_dirty(void)
+{
+    s_ffat_space_dirty = true;
 }
 
 extern "C" bool dpm_storage_start_serial_log(void)
@@ -262,7 +277,12 @@ extern "C" bool dpm_storage_start_csv_log(DpmLogMode_t mode)
 extern "C" void dpm_storage_stop_csv_log(void)
 {
     if (s_csv_inited && fic_ring_logger_is_active(&s_csv_logger)) {
+        const bool on_ffat = (s_csv_logger.cfg.fs == &FFat);
         fic_ring_logger_stop(&s_csv_logger);
+        if (on_ffat) {
+            s_ffat_space_dirty = true;
+            display_28b_restart_rgb();
+        }
     }
 }
 
@@ -383,6 +403,10 @@ extern "C" bool dpm_storage_append_snapshot(const DpmSnapshot_t *snap, const cha
         if (ok) s_snapshot_count++;
     }
     if (g_dpm_fs_mux) xSemaphoreGive(g_dpm_fs_mux);
+    if (ok && fs == &FFat) {
+        s_ffat_space_dirty = true;
+        display_28b_restart_rgb();
+    }
     if (ok) {
         dpm_log_printf("[SNAP] Point #%lu saved (%s, %.2f Pa)\n",
                        (unsigned long)s_snapshot_count, tag ? tag : "NOTE", snap->pressure.tared_pa);
@@ -403,7 +427,11 @@ extern "C" void dpm_storage_flush_all(void)
     const uint32_t now = millis();
     if ((now - s_last_space_ms) >= 15000U) {
         if (g_dpm_fs_mux && xSemaphoreTake(g_dpm_fs_mux, pdMS_TO_TICKS(50)) == pdTRUE) {
-            refresh_space_cache_locked();
+            s_ffat_space_dirty = true;
+    refresh_space_cache_locked();
+    if (s_ffat_mounted) {
+        display_28b_restart_rgb();
+    }
             xSemaphoreGive(g_dpm_fs_mux);
         }
     }
@@ -433,5 +461,10 @@ extern "C" bool dpm_storage_save_screenshot(char *out_path, size_t out_path_sz)
     cfg.capture_cb = display_28b_capture_framebuffer;
     cfg.rgb565_little_endian = true;
 
-    return fic_screenshot_save_bmp(&cfg, out_path, out_path_sz);
+    bool ok = fic_screenshot_save_bmp(&cfg, out_path, out_path_sz);
+    if (ok && (!s_sd_mounted || strncmp(out_path, "/ffat", 5) == 0)) {
+        s_ffat_space_dirty = true;
+        display_28b_restart_rgb();
+    }
+    return ok;
 }

@@ -45,6 +45,31 @@ uint32_t display_28b_get_last_activity_ms(void);
 void     display_28b_note_activity(void);
 
 /**
+ * @brief Resyncs RGB GDMA scanout on the next VSYNC after any FFat flash write/erase.
+ */
+void     display_28b_restart_rgb(void);
+
+/**
+ * @brief Dynamically adjusts RGB pixel clock (8..24 MHz) and restarts GDMA scanout.
+ */
+bool     display_28b_set_pclk(uint32_t pclk_hz);
+
+/**
+ * @brief Logs live GT911 register state, IRQ count, and last decoded coordinates.
+ */
+void     display_28b_log_touch_diag(void);
+
+/**
+ * @brief Enables/disables serial transition logging on GT911 press and release.
+ */
+void     display_28b_set_touch_debug(bool enable);
+
+/**
+ * @brief Scans PSRAM framebuffer rows [y0..y1] and reports non-background pixels per row.
+ */
+void     display_28b_fb_check_rows(uint16_t y0, uint16_t y1);
+
+/**
  * @brief Lock-free RGB565 (little-endian) framebuffer capture handshake for fic_screenshot.
  *        Safe to invoke from Priority-1 loopTask without calling display_28b_lvgl_lock().
  */

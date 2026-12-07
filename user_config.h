@@ -8,7 +8,7 @@
 // =========================================================================
 // Firmware Identification (SemVer - increment on every iteration)
 // =========================================================================
-#define DPM_FIRMWARE_VERSION         "v0.1.2"
+#define DPM_FIRMWARE_VERSION         "v0.1.3"
 #define DPM_APP_NAME                 "Differential Pressure Meter"
 #define DPM_APP_SHORT_NAME           "DPM-28B"
 #define DPM_SETTINGS_SCHEMA_VERSION  1U
@@ -21,7 +21,7 @@
 #define DPM_LCD_H_RES                FIC_WS28B_LCD_H_RES
 #define DPM_LCD_V_RES                FIC_WS28B_LCD_V_RES
 #define DPM_DISPLAY_ROTATE_180       0
-#define DPM_RGB_PCLK_HZ              (20U * 1000U * 1000U)  // PLL160M/8 = 20 MHz -> 54.6 Hz with tight porches
+#define DPM_RGB_PCLK_HZ              FIC_WS28B_RGB_PCLK_HZ  // PLL240M/16 = 15 MHz -> 35.1 Hz with wide porches
 #define DPM_RGB_BOUNCE_LINES         16U   // 480 * 16 = 7,680 px (307,200 / 7,680 = 40 even; 384 us ISR margin)
 #define DPM_LVGL_DRAW_BUF_LINES      16U   // 480 * 16 * 2 = 15,360 B (fast internal SRAM partial buf)
 #define DPM_LVGL_TICK_MS             2U

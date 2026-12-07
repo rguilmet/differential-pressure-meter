@@ -37,6 +37,7 @@ void dpm_storage_mount(esp_io_expander_handle_t io_expander);
 bool     dpm_storage_is_sd_mounted(void);
 bool     dpm_storage_is_ffat_mounted(void);
 void     dpm_storage_get_space(uint64_t *sd_free_mb, uint64_t *sd_total_mb, uint64_t *ffat_free_kb);
+void     dpm_storage_mark_ffat_space_dirty(void);
 
 // Serial diagnostic file logger (fic_core_log)
 bool     dpm_storage_start_serial_log(void);

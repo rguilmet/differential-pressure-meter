@@ -1,6 +1,7 @@
 #include "settings_manager.h"
 #include "../../user_config.h"
 #include "../dpm_math/dpm_math.h"
+#include "../display_28b/display_28b.h"
 #include "../storage/dpm_storage.h"
 
 #include <Arduino.h>
@@ -101,7 +102,7 @@ extern "C" void dpm_settings_set_defaults(DpmSettings_t *s)
     s->log_mode = DPM_LOG_MODE_PRESSURE;
     s->log_rate_hz = 2U;
     s->auto_log_boot = false;
-    s->serial_log_enabled = true;
+    s->serial_log_enabled = false;  // Only enable on MicroSD; avoid FFat SPI flash stalls on RGB panel
     s->active_tag_idx = 0U;
     s->as7341_led_enabled = false;
     s->wifi_ssid[0] = '\0';
@@ -326,6 +327,10 @@ extern "C" bool dpm_settings_save_now(void)
                                             DPM_SETTINGS_TMP_PATH, payload, dpm_log_printf);
         }
         xSemaphoreGive(g_dpm_fs_mux);
+    }
+    if (ok_ffat) {
+        dpm_storage_mark_ffat_space_dirty();
+        display_28b_restart_rgb();
     }
 
     bool ok = ok_sd || ok_ffat;

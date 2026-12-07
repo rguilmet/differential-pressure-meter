@@ -17,6 +17,9 @@
 #include <bus/fic_i2c_bsp.h>
 
 // GT911 16-bit big-endian register addresses
+#define GT911_REG_CONFIG_VER   0x8047U
+#define GT911_REG_CFG_RES      0x8048U
+#define GT911_REG_INT_MODE     0x804DU
 #define GT911_REG_PRODUCT_ID   0x8140U
 #define GT911_REG_RESOLUTION   0x8146U
 #define GT911_REG_STATUS       0x814EU
@@ -35,13 +38,21 @@ static uint8_t                 *s_draw_buf2         = NULL;
 
 static bool                     s_rotate_180        = false;
 static bool                     s_touch_online      = false;
+static bool                     s_touch_debug       = false;
 static volatile bool            s_touch_irq_flag    = false;
-static uint32_t                 s_touch_backoff_ms  = 0;
-static uint32_t                 s_last_touch_poll   = 0;
+static volatile uint32_t        s_touch_irq_count   = 0U;
+static uint32_t                 s_touch_backoff_ms  = 0U;
+static uint32_t                 s_last_touch_poll   = 0U;
+static uint32_t                 s_last_touch_act_ms = 0U;
+static uint32_t                 s_touch_press_count = 0U;
+static uint16_t                 s_touch_x_max       = DPM_LCD_H_RES;
+static uint16_t                 s_touch_y_max       = DPM_LCD_V_RES;
 static bool                     s_touch_pressed     = false;
 static int32_t                  s_touch_x           = 0;
 static int32_t                  s_touch_y           = 0;
-static volatile uint32_t        s_last_activity_ms  = 0;
+static int32_t                  s_last_raw_x        = 0;
+static int32_t                  s_last_raw_y        = 0;
+static volatile uint32_t        s_last_activity_ms  = 0U;
 
 // Lock-free screenshot framebuffer capture handshake
 static uint8_t * volatile       s_fb_capture_dst    = NULL;
@@ -110,7 +121,7 @@ static bool st7701_run_init_sequence(bool rotate_180)
     devcfg.command_bits = 1;
     devcfg.address_bits = 8;
     devcfg.mode = 0;
-    devcfg.clock_speed_hz = 10 * 1000 * 1000;  // Conservative 10 MHz for reliable init
+    devcfg.clock_speed_hz = 4 * 1000 * 1000;   // Conservative 4 MHz (matches Waveshare ESP-IDF ST7701S)
     devcfg.spics_io_num = -1;
     devcfg.queue_size = 1;
 
@@ -255,12 +266,29 @@ static bool st7701_run_init_sequence(bool rotate_180)
 static void IRAM_ATTR gt911_isr(void)
 {
     s_touch_irq_flag = true;
+    s_touch_irq_count = s_touch_irq_count + 1U;
 }
 
+// GT911 requires a STOP between the 16-bit big-endian address write and the data read
+// (matching Waveshare Wire.endTransmission(true) + Wire.requestFrom()).
 static bool gt911_read_reg(uint16_t reg, uint8_t *buf, uint8_t len)
 {
+    if (buf == NULL || len == 0U || !fic_i2c_lock_port(0U, 50U)) {
+        return false;
+    }
+    i2c_master_dev_handle_t dev = fic_touch_dev;
+    if (dev == NULL || fic_i2c0_bus == NULL) {
+        fic_i2c_unlock_port(0U);
+        return false;
+    }
     uint8_t addr_be[2] = { (uint8_t)(reg >> 8), (uint8_t)(reg & 0xFFU) };
-    return fic_i2c_write_read_dev_ptr_port(0U, &fic_touch_dev, addr_be, 2U, buf, len) == 0U;
+    esp_err_t err = i2c_master_transmit(dev, addr_be, 2U, 40);
+    if (err == ESP_OK) {
+        err = i2c_master_receive(dev, buf, len, 40);
+    }
+    fic_i2c_report_status(dev, "GT911Read", (int)err);
+    fic_i2c_unlock_port(0U);
+    return (err == ESP_OK);
 }
 
 static bool gt911_write_reg_byte(uint16_t reg, uint8_t val)
@@ -273,18 +301,19 @@ static bool gt911_init(void)
 {
     s_touch_online = false;
 
-    // Strap GPIO 16 (TP_INT) LOW while releasing TP_RST (EXIO2) -> selects 7-bit addr 0x5D
+    // Strap GPIO 16 (TP_INT) LOW while releasing TP_RST (EXIO2) -> selects 7-bit addr 0x5D.
+    // Match Waveshare Touch_GT911.cpp timing: 20 ms LOW, 200 ms HIGH before driving INT HIGH -> INPUT.
     pinMode(FIC_WS28B_TP_INT_PIN, OUTPUT);
     digitalWrite(FIC_WS28B_TP_INT_PIN, LOW);
 
     esp_io_expander_set_level(s_io_exp, FIC_WS28B_EXIO_TP_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(15));
+    vTaskDelay(pdMS_TO_TICKS(20));
     esp_io_expander_set_level(s_io_exp, FIC_WS28B_EXIO_TP_RST, 1);
-    vTaskDelay(pdMS_TO_TICKS(15));
+    vTaskDelay(pdMS_TO_TICKS(200));
 
-    // Switch TP_INT to floating input and wait >= 50 ms before first I2C transaction
+    digitalWrite(FIC_WS28B_TP_INT_PIN, HIGH);
     pinMode(FIC_WS28B_TP_INT_PIN, INPUT);
-    vTaskDelay(pdMS_TO_TICKS(60));
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     uint8_t pid[4] = {0};
     if (!gt911_read_reg(GT911_REG_PRODUCT_ID, pid, 4U)) {
@@ -292,27 +321,47 @@ static bool gt911_init(void)
         return false;
     }
 
-    uint8_t res_buf[4] = {0};
-    uint16_t x_max = 0, y_max = 0;
-    if (gt911_read_reg(GT911_REG_RESOLUTION, res_buf, 4U)) {
-        x_max = (uint16_t)(((uint16_t)res_buf[1] << 8) | res_buf[0]);
-        y_max = (uint16_t)(((uint16_t)res_buf[3] << 8) | res_buf[2]);
-    }
-    if ((x_max == 0U || y_max == 0U) && gt911_read_reg(0x8048U, res_buf, 4U)) {
-        x_max = (uint16_t)(((uint16_t)res_buf[1] << 8) | res_buf[0]);
-        y_max = (uint16_t)(((uint16_t)res_buf[3] << 8) | res_buf[2]);
+    uint8_t cfg_ver = 0U;
+    uint8_t int_reg = 0U;
+    (void)gt911_read_reg(GT911_REG_CONFIG_VER, &cfg_ver, 1U);
+    (void)gt911_read_reg(GT911_REG_INT_MODE, &int_reg, 1U);
+
+    uint8_t cfg_buf[4] = {0};
+    uint16_t cfg_x = 0U, cfg_y = 0U;
+    if (gt911_read_reg(GT911_REG_CFG_RES, cfg_buf, 4U)) {
+        cfg_x = (uint16_t)(((uint16_t)cfg_buf[1] << 8) | cfg_buf[0]);
+        cfg_y = (uint16_t)(((uint16_t)cfg_buf[3] << 8) | cfg_buf[2]);
     }
 
-    // Clear any pending status flag
+    uint8_t live_buf[4] = {0};
+    uint16_t live_x = 0U, live_y = 0U;
+    if (gt911_read_reg(GT911_REG_RESOLUTION, live_buf, 4U)) {
+        live_x = (uint16_t)(((uint16_t)live_buf[1] << 8) | live_buf[0]);
+        live_y = (uint16_t)(((uint16_t)live_buf[3] << 8) | live_buf[2]);
+    }
+
+    if (cfg_x >= 100U && cfg_y >= 100U) {
+        s_touch_x_max = cfg_x;
+        s_touch_y_max = cfg_y;
+    } else if (live_x >= 100U && live_y >= 100U) {
+        s_touch_x_max = live_x;
+        s_touch_y_max = live_y;
+    } else {
+        s_touch_x_max = (uint16_t)DPM_LCD_H_RES;
+        s_touch_y_max = (uint16_t)DPM_LCD_V_RES;
+    }
+
+    // Clear any stale touch ready flag before attaching IRQ
     gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
 
-    attachInterrupt(digitalPinToInterrupt(FIC_WS28B_TP_INT_PIN), gt911_isr, FALLING);
+    attachInterrupt(digitalPinToInterrupt(FIC_WS28B_TP_INT_PIN), gt911_isr, CHANGE);
     s_touch_online = true;
-    dpm_log_printf("[TOUCH] GT911 ONLINE at 0x5D (ID=%c%c%c, max=%ux%u)\n",
+    dpm_log_printf("[TOUCH] GT911 ONLINE at 0x5D (ID=%c%c%c, cfg_ver=%u, cfg=%ux%u, live=%ux%u, int_mode=%u)\n",
                    (pid[0] >= 32 && pid[0] < 127) ? (char)pid[0] : '?',
                    (pid[1] >= 32 && pid[1] < 127) ? (char)pid[1] : '?',
                    (pid[2] >= 32 && pid[2] < 127) ? (char)pid[2] : '?',
-                   (unsigned)x_max, (unsigned)y_max);
+                   (unsigned)cfg_ver, (unsigned)cfg_x, (unsigned)cfg_y,
+                   (unsigned)live_x, (unsigned)live_y, (unsigned)(int_reg & 0x03U));
     return true;
 }
 
@@ -330,14 +379,13 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    // Poll on IRQ edge or every 30 ms while held so releases are never missed
-    const bool due = s_touch_irq_flag || (s_touch_pressed && (now - s_last_touch_poll >= 30U)) ||
-                     (now - s_last_touch_poll >= 60U);
+    // Poll on IRQ edge or every 25 ms so taps and releases work regardless of 0x804D polarity
+    const bool due = s_touch_irq_flag || ((now - s_last_touch_poll) >= 25U);
     if (due) {
         s_touch_irq_flag = false;
         s_last_touch_poll = now;
 
-        uint8_t status = 0;
+        uint8_t status = 0U;
         if (!gt911_read_reg(GT911_REG_STATUS, &status, 1U)) {
             s_touch_pressed = false;
             s_touch_backoff_ms = now + DPM_TOUCH_FAULT_BACKOFF_MS;
@@ -345,30 +393,61 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
             return;
         }
 
-        if ((status & 0x80U) != 0U) {
+        const bool was_pressed = s_touch_pressed;
+        if ((status & 0x80U) == 0U) {
+            // Always clear 0x814E (matches Waveshare Arduino & ESP-IDF GT911 drivers)
+            gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
+            if (s_touch_pressed && (now - s_last_touch_act_ms) > 120U) {
+                s_touch_pressed = false;
+            }
+        } else {
             uint8_t pts = status & 0x0FU;
             if (pts > 0U && pts <= GT911_MAX_POINTS) {
                 uint8_t pt_buf[8] = {0};
                 if (gt911_read_reg(GT911_REG_STATUS + 1U, pt_buf, 8U) &&
                     !fic_i2c_has_sentinel_run(pt_buf, 8U, 6U)) {
-                    int32_t rx = (int32_t)(((uint16_t)pt_buf[2] << 8) | pt_buf[1]);
-                    int32_t ry = (int32_t)(((uint16_t)pt_buf[4] << 8) | pt_buf[3]);
-                    if (rx >= 0 && rx < (int32_t)DPM_LCD_H_RES &&
-                        ry >= 0 && ry < (int32_t)DPM_LCD_V_RES) {
-                        if (s_rotate_180) {
-                            rx = (int32_t)(DPM_LCD_H_RES - 1U) - rx;
-                            ry = (int32_t)(DPM_LCD_V_RES - 1U) - ry;
+                    int32_t raw_x = (int32_t)(((uint16_t)pt_buf[2] << 8) | pt_buf[1]);
+                    int32_t raw_y = (int32_t)(((uint16_t)pt_buf[4] << 8) | pt_buf[3]);
+                    int32_t rx = raw_x;
+                    int32_t ry = raw_y;
+                    if (s_touch_x_max >= 100U && s_touch_x_max != DPM_LCD_H_RES) {
+                        rx = (rx * (int32_t)DPM_LCD_H_RES) / (int32_t)s_touch_x_max;
+                    }
+                    if (s_touch_y_max >= 100U && s_touch_y_max != DPM_LCD_V_RES) {
+                        ry = (ry * (int32_t)DPM_LCD_V_RES) / (int32_t)s_touch_y_max;
+                    }
+                    if (rx < 0) rx = 0;
+                    if (rx >= (int32_t)DPM_LCD_H_RES) rx = (int32_t)DPM_LCD_H_RES - 1;
+                    if (ry < 0) ry = 0;
+                    if (ry >= (int32_t)DPM_LCD_V_RES) ry = (int32_t)DPM_LCD_V_RES - 1;
+
+                    if (s_rotate_180) {
+                        rx = (int32_t)(DPM_LCD_H_RES - 1U) - rx;
+                        ry = (int32_t)(DPM_LCD_V_RES - 1U) - ry;
+                    }
+                    s_last_raw_x = raw_x;
+                    s_last_raw_y = raw_y;
+                    s_touch_x = rx;
+                    s_touch_y = ry;
+                    s_touch_pressed = true;
+                    s_last_touch_act_ms = now;
+                    s_last_activity_ms = now;
+                    if (!was_pressed) {
+                        s_touch_press_count++;
+                        if (s_touch_debug) {
+                            dpm_log_printf("[TOUCH] PRESS x=%ld y=%ld raw=(%ld,%ld) pts=%u\n",
+                                           (long)rx, (long)ry, (long)raw_x, (long)raw_y, (unsigned)pts);
                         }
-                        s_touch_x = rx;
-                        s_touch_y = ry;
-                        s_touch_pressed = true;
-                        s_last_activity_ms = now;
                     }
                 }
             } else {
                 s_touch_pressed = false;
             }
             gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
+        }
+
+        if (was_pressed && !s_touch_pressed && s_touch_debug) {
+            dpm_log_printf("[TOUCH] REL x=%ld y=%ld\n", (long)s_touch_x, (long)s_touch_y);
         }
     }
 
@@ -455,7 +534,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     const uint32_t pclk_hz = cfg->pclk_hz ? cfg->pclk_hz : DPM_RGB_PCLK_HZ;
     esp_lcd_rgb_panel_config_t rgb_cfg;
     memset(&rgb_cfg, 0, sizeof(rgb_cfg));
-    rgb_cfg.clk_src = LCD_CLK_SRC_DEFAULT;  // PLL160M / 8 = exact 20 MHz (matches Waveshare ESP-IDF)
+    rgb_cfg.clk_src = LCD_CLK_SRC_PLL240M;  // Exact integer divider 240M/16 = 15.0 MHz (matches Waveshare Arduino)
     rgb_cfg.timings.pclk_hz = pclk_hz;
     rgb_cfg.timings.h_res = DPM_LCD_H_RES;
     rgb_cfg.timings.v_res = DPM_LCD_V_RES;
@@ -510,8 +589,10 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
         memset(s_panel_fb0, 0, (size_t)DPM_LCD_H_RES * (size_t)DPM_LCD_V_RES * 2U);
     }
 
-    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%lu MHz, bounce=%u px, rot180=%d)\n",
-                   (unsigned long)(pclk_hz / 1000000U),
+    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, rot180=%d)\n",
+                   (double)pclk_hz / 1000000.0,
+                   (unsigned)FIC_WS28B_RGB_HPW, (unsigned)FIC_WS28B_RGB_HBP, (unsigned)FIC_WS28B_RGB_HFP,
+                   (unsigned)FIC_WS28B_RGB_VPW, (unsigned)FIC_WS28B_RGB_VBP, (unsigned)FIC_WS28B_RGB_VFP,
                    (unsigned)(DPM_LCD_H_RES * DPM_RGB_BOUNCE_LINES),
                    s_rotate_180 ? 1 : 0);
 
@@ -640,6 +721,109 @@ extern "C" uint32_t display_28b_get_last_activity_ms(void)
 extern "C" void display_28b_note_activity(void)
 {
     s_last_activity_ms = millis();
+}
+
+extern "C" void display_28b_restart_rgb(void)
+{
+    if (s_panel_handle != NULL) {
+        esp_lcd_rgb_panel_restart(s_panel_handle);
+    }
+}
+
+extern "C" bool display_28b_set_pclk(uint32_t pclk_hz)
+{
+    if (s_panel_handle == NULL || pclk_hz < 8000000U || pclk_hz > 24000000U) {
+        dpm_log_printf("[LCD ERR] Invalid PCLK %lu Hz (valid 8000000..24000000)\n",
+                       (unsigned long)pclk_hz);
+        return false;
+    }
+    esp_err_t err = esp_lcd_rgb_panel_set_pclk(s_panel_handle, pclk_hz);
+    esp_lcd_rgb_panel_restart(s_panel_handle);
+    dpm_log_printf("[LCD] PCLK set to %.1f MHz (err=0x%X)\n",
+                   (double)pclk_hz / 1000000.0, (unsigned)err);
+    return (err == ESP_OK);
+}
+
+extern "C" void display_28b_set_touch_debug(bool enable)
+{
+    s_touch_debug = enable;
+    dpm_log_printf("[TOUCH] Live debug logging %s\n", enable ? "ON" : "OFF");
+}
+
+extern "C" void display_28b_log_touch_diag(void)
+{
+    uint8_t pid[4] = {0};
+    uint8_t cfg_ver = 0U;
+    uint8_t int_reg = 0U;
+    uint8_t status = 0U;
+    uint8_t cfg_res[4] = {0};
+    uint8_t live_res[4] = {0};
+
+    bool ok_pid  = gt911_read_reg(GT911_REG_PRODUCT_ID, pid, 4U);
+    bool ok_cver = gt911_read_reg(GT911_REG_CONFIG_VER, &cfg_ver, 1U);
+    bool ok_cres = gt911_read_reg(GT911_REG_CFG_RES, cfg_res, 4U);
+    bool ok_lres = gt911_read_reg(GT911_REG_RESOLUTION, live_res, 4U);
+    bool ok_int  = gt911_read_reg(GT911_REG_INT_MODE, &int_reg, 1U);
+    bool ok_st   = gt911_read_reg(GT911_REG_STATUS, &status, 1U);
+
+    uint16_t cx = (uint16_t)(((uint16_t)cfg_res[1] << 8) | cfg_res[0]);
+    uint16_t cy = (uint16_t)(((uint16_t)cfg_res[3] << 8) | cfg_res[2]);
+    uint16_t lx = (uint16_t)(((uint16_t)live_res[1] << 8) | live_res[0]);
+    uint16_t ly = (uint16_t)(((uint16_t)live_res[3] << 8) | live_res[2]);
+
+    dpm_log_printf("[TOUCH DIAG] online=%d dbg=%d GPIO16=%d irqs=%lu presses=%lu last=(%ld,%ld) raw=(%ld,%ld)\n",
+                   s_touch_online ? 1 : 0, s_touch_debug ? 1 : 0,
+                   digitalRead(FIC_WS28B_TP_INT_PIN),
+                   (unsigned long)s_touch_irq_count, (unsigned long)s_touch_press_count,
+                   (long)s_touch_x, (long)s_touch_y,
+                   (long)s_last_raw_x, (long)s_last_raw_y);
+    dpm_log_printf("[TOUCH DIAG] ID=%c%c%c(%d) cfg_ver=%u(%d) cfg=%ux%u(%d) live=%ux%u(%d) int_mode=%u(%d) status=0x%02X(%d)\n",
+                   (pid[0] >= 32 && pid[0] < 127) ? (char)pid[0] : '?',
+                   (pid[1] >= 32 && pid[1] < 127) ? (char)pid[1] : '?',
+                   (pid[2] >= 32 && pid[2] < 127) ? (char)pid[2] : '?',
+                   ok_pid ? 1 : 0,
+                   (unsigned)cfg_ver, ok_cver ? 1 : 0,
+                   (unsigned)cx, (unsigned)cy, ok_cres ? 1 : 0,
+                   (unsigned)lx, (unsigned)ly, ok_lres ? 1 : 0,
+                   (unsigned)(int_reg & 0x03U), ok_int ? 1 : 0,
+                   (unsigned)status, ok_st ? 1 : 0);
+}
+
+extern "C" void display_28b_fb_check_rows(uint16_t y0, uint16_t y1)
+{
+    if (s_panel_fb0 == NULL) {
+        dpm_log_printf("[FBCHK ERR] Framebuffer NULL\n");
+        return;
+    }
+    if (y0 >= DPM_LCD_V_RES) y0 = (uint16_t)(DPM_LCD_V_RES - 1U);
+    if (y1 >= DPM_LCD_V_RES) y1 = (uint16_t)(DPM_LCD_V_RES - 1U);
+    if (y1 < y0) y1 = y0;
+
+    // DPM_COL_BG (#121417) in RGB565 LE = ((0x12>>3)<<11)|((0x14>>2)<<5)|(0x17>>3) = 0x10A2
+    const uint16_t bg_rgb565 = 0x10A2U;
+    const uint16_t *fb = (const uint16_t *)s_panel_fb0;
+
+    dpm_log_printf("[FBCHK] Scanning rows %u..%u (bg=0x%04X):\n",
+                   (unsigned)y0, (unsigned)y1, (unsigned)bg_rgb565);
+    for (uint16_t y = y0; y <= y1; y++) {
+        const uint16_t *row = fb + ((size_t)y * (size_t)DPM_LCD_H_RES);
+        uint16_t count = 0U;
+        uint16_t x_min = 0xFFFFU;
+        uint16_t x_max = 0U;
+        for (uint16_t x = 0U; x < DPM_LCD_H_RES; x++) {
+            if (row[x] != bg_rgb565) {
+                if (x < x_min) x_min = x;
+                x_max = x;
+                count++;
+            }
+        }
+        if (count > 0U) {
+            dpm_log_printf("  y=%3u: non_bg=%3u x=%u..%u\n",
+                           (unsigned)y, (unsigned)count, (unsigned)x_min, (unsigned)x_max);
+        } else {
+            dpm_log_printf("  y=%3u: non_bg=0\n", (unsigned)y);
+        }
+    }
 }
 
 extern "C" bool display_28b_capture_framebuffer(uint8_t *dst_rgb565_le, size_t dst_bytes)

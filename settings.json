@@ -30,7 +30,7 @@
   "log_mode": 0,
   "log_rate_hz": 2,
   "auto_log_boot": false,
-  "serial_log_enabled": true,
+  "serial_log_enabled": false,
   "active_tag_idx": 0,
   "as7341_led_enabled": false,
   "wifi_ssid": "",

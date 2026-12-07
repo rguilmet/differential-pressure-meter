@@ -2,6 +2,17 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.1.3] - 2026-12-07
+### Fixed
+- **RGB LCD Anti-Underrun Timing & Zero-Wrap `FFat` Isolation (`boards/waveshare_s3_28b.h`, `user_config.h`, `src/display_28b/display_28b.cpp`, `src/storage/dpm_storage.cpp`, `src/settings_manager/settings_manager.cpp`, `Differential_Pressure_Meter.ino`):**
+  - Switched `DPM_RGB_PCLK_HZ` to `15.0 MHz` (`LCD_CLK_SRC_PLL240M / 16`, `35.1 Hz`) with Waveshare Arduino's wide blanking porches (`HPW=10, HBP=70, HFP=60, VPW=10, VBP=20, VFP=20`) and conservative `4 MHz` `ST7701S` SPI init, increasing GDMA bounce-buffer ISR margin by `1.72x` (`661 us`) on prebuilt Arduino-ESP32 `3.3.12`.
+  - Stopped periodic background `FFat` SPI Flash writes/queries (`serial_log_enabled` defaults `false`, continuous serial file logging skips `FFat` unless a MicroSD card is mounted, and `FFat.freeBytes()` only queries when dirty) that froze PSRAM cache during RGB scanout.
+  - Added `display_28b_restart_rgb()` (`esp_lcd_rgb_panel_restart`) after `FFat` mount/settings/snapshot/screenshot writes so GDMA always resyncs cleanly to row `0`.
+- **GT911 Capacitive Touch Communication & Reset Fix (`src/display_28b/display_28b.cpp`):**
+  - Switched `gt911_read_reg()` from Repeated-START (`i2c_master_transmit_receive`) to explicit `STOP + START` (`i2c_master_transmit` + `i2c_master_receive` under `fic_i2c_lock(50)`), matching Waveshare's `Wire.endTransmission(true)` protocol and resolving `0x8048`/`0x8146` `0x0` resolution reads (`cfg=480x640, live=480x640, cfg_ver=93, int_mode=1`).
+  - Matched Waveshare's `200 ms` `TP_RST` HIGH + `TP_INT` HIGH release sequence, switched interrupt attachment to `CHANGE` + `25 ms` polling + unconditional `0x814E` clearing and `120 ms` stuck-press release timeout.
+- **Display & Touch CLI Diagnostics (`Differential_Pressure_Meter.ino`, `src/display_28b/display_28b.{h,cpp}`):** Added `TOUCH`, `TOUCH DBG`, `PCLK <MHz>`, and `FBCHK <y0> <y1>` commands (verified clean row separation in `s_panel_fb0` on `COM5`).
+
 ## [v0.1.2] - 2026-12-07
 ### Fixed & Improved
 - **Atomic Runtime `I2C0` Probe (`src/dpm_sensors/dpm_sensors.{h,cpp}`, `Differential_Pressure_Meter.ino`):**
