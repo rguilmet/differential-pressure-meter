@@ -909,6 +909,12 @@ static void handle_cli_line(const char *cmd)
                        (unsigned long)display_28b_get_lvgl_stack_hwm(),
                        s_uifeed_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_uifeed_task_h) : 0UL,
                        s_sensor_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_sensor_task_h) : 0UL);
+        uint32_t r_vs = 0U, r_bb = 0U, r_heals = 0U;
+        int32_t r_dt = 0, r_base = 0;
+        display_28b_get_rgb_diag(&r_vs, &r_bb, &r_dt, &r_base, &r_heals);
+        dpm_log_printf("[RGB] vsync=%lu bb_fin=%lu dt=%ld us (base=%ld us) heals=%lu\n",
+                       (unsigned long)r_vs, (unsigned long)r_bb,
+                       (long)r_dt, (long)r_base, (unsigned long)r_heals);
     } else if (strcasecmp(cmd, "SCAN") == 0) {
         dpm_request_i2c_rescan();
     } else if (strcasecmp(cmd, "ZERO") == 0) {

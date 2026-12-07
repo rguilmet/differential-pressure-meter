@@ -80,6 +80,12 @@ uint32_t display_28b_get_lvgl_stack_hwm(void);
 uint32_t display_28b_get_vsync_count(void);
 
 /**
+ * @brief Returns RGB phase-guard diagnostics (VSYNC count, bb_finish count, dt/base us, heals).
+ */
+void     display_28b_get_rgb_diag(uint32_t *vsync_cnt, uint32_t *bb_cnt,
+                                  int32_t *dt_us, int32_t *base_us, uint32_t *heal_cnt);
+
+/**
  * @brief Lock-free RGB565 (little-endian) framebuffer capture handshake for fic_screenshot.
  *        Safe to invoke from Priority-1 loopTask without calling display_28b_lvgl_lock().
  */

@@ -2,6 +2,13 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.1.6] - 2026-12-07
+### Fixed
+- **Jump-Free `16`-Line Bounce Buffer + Hardware VSYNC Phase-Guard (`user_config.h`, `src/display_28b/display_28b.{h,cpp}`, `Differential_Pressure_Meter.ino`):**
+  - Restored `DPM_RGB_BOUNCE_LINES = 16U` (`7,680 px`, `760 us` ISR deadline @ `12.0 MHz` / `31.0 Hz`, `~131.5 KB` free `DRAM0` / `86 KB` largest block) on Core `1`, eliminating the periodic left-shift horizontal jumps caused by CPU-vs-EDMA PSRAM contention in bounce-off mode.
+  - Added an IRAM-safe `on_frame_buf_complete` + `on_vsync` phase-lock watchdog that tracks the microsecond phase delta between the final bounce chunk (`bb_fb_index` reset) and hardware `VSYNC`, automatically queuing `esp_lcd_rgb_panel_restart()` within 2 frames (`~65 ms`) if a slip ever occurs, and reporting `[RGB] vsync=... bb_fin=... dt=... us (base=... us) heals=...` in `STATUS`.
+  - Verified live on `COM5`: `vsync=58->236`, `bb_fin=58->236`, `dt=2241..2249 us` (`base=2250 us`, `<= 9 us` jitter), `heals=0`, `I2C0_err=0`, and `SD_MMC` BMP save in `1,467 ms`.
+
 ## [v0.1.5] - 2026-12-07
 ### Fixed
 - **Direct Octal PSRAM EDMA + Hardware VSYNC Row-0 Lock (`user_config.h`, `src/display_28b/display_28b.{h,cpp}`, `Differential_Pressure_Meter.ino`):**

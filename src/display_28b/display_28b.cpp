@@ -54,6 +54,15 @@ static int32_t                  s_last_raw_x        = 0;
 static int32_t                  s_last_raw_y        = 0;
 static volatile uint32_t        s_last_activity_ms  = 0U;
 static volatile uint32_t        s_vsync_count       = 0U;
+static volatile uint32_t        s_bb_finish_count   = 0U;
+static volatile int64_t         s_bb_finish_us      = 0;
+static volatile int32_t         s_last_vsync_dt_us  = 0;
+static volatile int32_t         s_base_vsync_dt_us  = 0;
+static volatile uint8_t         s_phase_warmup      = 6U;
+static volatile uint8_t         s_bad_vsync_streak  = 0U;
+static volatile uint32_t        s_prev_bb_at_vsync  = 0U;
+static volatile bool            s_rgb_desync_flag   = false;
+static volatile uint32_t        s_rgb_heal_count    = 0U;
 
 // Lock-free screenshot framebuffer capture handshake
 static uint8_t * volatile       s_fb_capture_dst    = NULL;
@@ -503,11 +512,32 @@ static void lvgl_port_task(void *arg)
             }
         }
 
+        if (s_rgb_desync_flag) {
+            int32_t dt_snap = s_last_vsync_dt_us;
+            int32_t base_snap = s_base_vsync_dt_us;
+            s_rgb_heal_count = s_rgb_heal_count + 1U;
+            display_28b_restart_rgb();
+            dpm_log_printf("[LCD] Auto-healed RGB phase drift (dt=%ld us, base=%ld us, heals=%lu)\n",
+                           (long)dt_snap, (long)base_snap, (unsigned long)s_rgb_heal_count);
+        }
+
         // Guarantee >= 10 ms yield so Priority-1 loop() (CLI, SD/FFat, shots, Wi-Fi) is never starved
         if (wait_ms < 10U) wait_ms = 10U;
         if (wait_ms > 25U) wait_ms = 25U;
         vTaskDelay(pdMS_TO_TICKS(wait_ms));
     }
+}
+
+static bool IRAM_ATTR rgb_on_bb_finish_cb(esp_lcd_panel_handle_t panel,
+                                          const esp_lcd_rgb_panel_event_data_t *edata,
+                                          void *user_ctx)
+{
+    (void)panel;
+    (void)edata;
+    (void)user_ctx;
+    s_bb_finish_us = esp_timer_get_time();
+    s_bb_finish_count = s_bb_finish_count + 1U;
+    return false;
 }
 
 static bool IRAM_ATTR rgb_on_vsync_cb(esp_lcd_panel_handle_t panel,
@@ -517,7 +547,35 @@ static bool IRAM_ATTR rgb_on_vsync_cb(esp_lcd_panel_handle_t panel,
     (void)panel;
     (void)edata;
     (void)user_ctx;
+    const int64_t now_us = esp_timer_get_time();
     s_vsync_count = s_vsync_count + 1U;
+    const uint32_t cur_bb = s_bb_finish_count;
+    if (cur_bb > 0U) {
+        const int32_t dt = (int32_t)(now_us - s_bb_finish_us);
+        s_last_vsync_dt_us = dt;
+        if (s_phase_warmup > 0U) {
+            s_phase_warmup = (uint8_t)(s_phase_warmup - 1U);
+            if (s_phase_warmup == 0U) {
+                s_base_vsync_dt_us = dt;
+            }
+            s_bad_vsync_streak = 0U;
+        } else {
+            const uint32_t bb_delta = cur_bb - s_prev_bb_at_vsync;
+            int32_t diff = dt - s_base_vsync_dt_us;
+            if (diff < 0) diff = -diff;
+            if (bb_delta != 1U || diff > 500) {
+                if (s_bad_vsync_streak < 250U) {
+                    s_bad_vsync_streak = (uint8_t)(s_bad_vsync_streak + 1U);
+                }
+                if (s_bad_vsync_streak >= 2U) {
+                    s_rgb_desync_flag = true;
+                }
+            } else {
+                s_bad_vsync_streak = 0U;
+            }
+        }
+    }
+    s_prev_bb_at_vsync = cur_bb;
     return false;
 }
 
@@ -587,6 +645,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     esp_lcd_rgb_panel_event_callbacks_t cbs;
     memset(&cbs, 0, sizeof(cbs));
     cbs.on_vsync = rgb_on_vsync_cb;
+    cbs.on_frame_buf_complete = rgb_on_bb_finish_cb;
     (void)esp_lcd_rgb_panel_register_event_callbacks(s_panel_handle, &cbs, NULL);
 
     esp_lcd_panel_reset(s_panel_handle);
@@ -600,7 +659,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
         memset(s_panel_fb0, 0, (size_t)DPM_LCD_H_RES * (size_t)DPM_LCD_V_RES * 2U);
     }
 
-    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, direct-EDMA, rot180=%d)\n",
+    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, phase-guard, rot180=%d)\n",
                    (double)pclk_hz / 1000000.0,
                    (unsigned)FIC_WS28B_RGB_HPW, (unsigned)FIC_WS28B_RGB_HBP, (unsigned)FIC_WS28B_RGB_HFP,
                    (unsigned)FIC_WS28B_RGB_VPW, (unsigned)FIC_WS28B_RGB_VBP, (unsigned)FIC_WS28B_RGB_VFP,
@@ -716,6 +775,16 @@ extern "C" uint32_t display_28b_get_vsync_count(void)
     return s_vsync_count;
 }
 
+extern "C" void display_28b_get_rgb_diag(uint32_t *vsync_cnt, uint32_t *bb_cnt,
+                                         int32_t *dt_us, int32_t *base_us, uint32_t *heal_cnt)
+{
+    if (vsync_cnt) *vsync_cnt = s_vsync_count;
+    if (bb_cnt)    *bb_cnt    = s_bb_finish_count;
+    if (dt_us)     *dt_us     = s_last_vsync_dt_us;
+    if (base_us)   *base_us   = s_base_vsync_dt_us;
+    if (heal_cnt)  *heal_cnt  = s_rgb_heal_count;
+}
+
 extern "C" bool display_28b_lvgl_lock(int timeout_ms)
 {
     if (s_lvgl_mux == NULL) return false;
@@ -748,6 +817,9 @@ extern "C" void display_28b_note_activity(void)
 extern "C" void display_28b_restart_rgb(void)
 {
     if (s_panel_handle != NULL) {
+        s_phase_warmup = 6U;
+        s_bad_vsync_streak = 0U;
+        s_rgb_desync_flag = false;
         esp_lcd_rgb_panel_restart(s_panel_handle);
     }
 }
