@@ -53,6 +53,7 @@ static int32_t                  s_touch_y           = 0;
 static int32_t                  s_last_raw_x        = 0;
 static int32_t                  s_last_raw_y        = 0;
 static volatile uint32_t        s_last_activity_ms  = 0U;
+static volatile uint32_t        s_vsync_count       = 0U;
 
 // Lock-free screenshot framebuffer capture handshake
 static uint8_t * volatile       s_fb_capture_dst    = NULL;
@@ -509,28 +510,15 @@ static void lvgl_port_task(void *arg)
     }
 }
 
-// =========================================================================
-// Core 0 One-Shot RGB Panel Init (pins GDMA bounce ISR to Core 0!)
-// =========================================================================
-typedef struct {
-    const esp_lcd_rgb_panel_config_t *cfg;
-    esp_err_t                         err;
-    SemaphoreHandle_t                 done;
-} RgbInitCore0Args_t;
-
-static void rgb_panel_init_core0_task(void *arg)
+static bool IRAM_ATTR rgb_on_vsync_cb(esp_lcd_panel_handle_t panel,
+                                      const esp_lcd_rgb_panel_event_data_t *edata,
+                                      void *user_ctx)
 {
-    RgbInitCore0Args_t *a = (RgbInitCore0Args_t *)arg;
-    esp_err_t err = esp_lcd_new_rgb_panel(a->cfg, &s_panel_handle);
-    if (err == ESP_OK) {
-        esp_lcd_panel_reset(s_panel_handle);
-        err = esp_lcd_panel_init(s_panel_handle);
-    }
-    a->err = err;
-    if (a->done != NULL) {
-        xSemaphoreGive(a->done);
-    }
-    vTaskDelete(NULL);
+    (void)panel;
+    (void)edata;
+    (void)user_ctx;
+    s_vsync_count = s_vsync_count + 1U;
+    return false;
 }
 
 // =========================================================================
@@ -566,7 +554,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     rgb_cfg.data_width = 16;
     rgb_cfg.bits_per_pixel = 16;
     rgb_cfg.num_fbs = 1;
-    rgb_cfg.bounce_buffer_size_px = DPM_LCD_H_RES * DPM_RGB_BOUNCE_LINES;
+    rgb_cfg.bounce_buffer_size_px = (size_t)DPM_LCD_H_RES * (size_t)DPM_RGB_BOUNCE_LINES;
     rgb_cfg.dma_burst_size = 64;
     rgb_cfg.hsync_gpio_num = FIC_WS28B_RGB_HSYNC;
     rgb_cfg.vsync_gpio_num = FIC_WS28B_RGB_VSYNC;
@@ -591,23 +579,20 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     rgb_cfg.data_gpio_nums[15] = FIC_WS28B_RGB_DATA15;
     rgb_cfg.flags.fb_in_psram = true;
 
-    RgbInitCore0Args_t args = {
-        .cfg  = &rgb_cfg,
-        .err  = ESP_FAIL,
-        .done = xSemaphoreCreateBinary(),
-    };
-    if (args.done == NULL ||
-        xTaskCreatePinnedToCore(rgb_panel_init_core0_task, "DpmRgbInit", 4096U,
-                                &args, FIC_PRIO_LVGL, NULL, FIC_CORE_ACQ) != pdPASS) {
-        if (args.done != NULL) vSemaphoreDelete(args.done);
-        dpm_log_printf("[LCD ERR] Failed to launch Core 0 RGB init task\n");
+    esp_err_t err = esp_lcd_new_rgb_panel(&rgb_cfg, &s_panel_handle);
+    if (err != ESP_OK || s_panel_handle == NULL) {
+        dpm_log_printf("[LCD ERR] esp_lcd_new_rgb_panel failed (0x%x)\n", (unsigned)err);
         return false;
     }
-    xSemaphoreTake(args.done, pdMS_TO_TICKS(3000));
-    vSemaphoreDelete(args.done);
+    esp_lcd_rgb_panel_event_callbacks_t cbs;
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.on_vsync = rgb_on_vsync_cb;
+    (void)esp_lcd_rgb_panel_register_event_callbacks(s_panel_handle, &cbs, NULL);
 
-    if (args.err != ESP_OK || s_panel_handle == NULL) {
-        dpm_log_printf("[LCD ERR] Core 0 RGB panel init failed (0x%x)\n", (unsigned)args.err);
+    esp_lcd_panel_reset(s_panel_handle);
+    err = esp_lcd_panel_init(s_panel_handle);
+    if (err != ESP_OK) {
+        dpm_log_printf("[LCD ERR] esp_lcd_panel_init failed (0x%x)\n", (unsigned)err);
         return false;
     }
     esp_lcd_rgb_panel_get_frame_buffer(s_panel_handle, 1, &s_panel_fb0);
@@ -615,11 +600,11 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
         memset(s_panel_fb0, 0, (size_t)DPM_LCD_H_RES * (size_t)DPM_LCD_V_RES * 2U);
     }
 
-    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, core=0, rot180=%d)\n",
+    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, direct-EDMA, rot180=%d)\n",
                    (double)pclk_hz / 1000000.0,
                    (unsigned)FIC_WS28B_RGB_HPW, (unsigned)FIC_WS28B_RGB_HBP, (unsigned)FIC_WS28B_RGB_HFP,
                    (unsigned)FIC_WS28B_RGB_VPW, (unsigned)FIC_WS28B_RGB_VBP, (unsigned)FIC_WS28B_RGB_VFP,
-                   (unsigned)(DPM_LCD_H_RES * DPM_RGB_BOUNCE_LINES),
+                   (unsigned)rgb_cfg.bounce_buffer_size_px,
                    s_rotate_180 ? 1 : 0);
 
     gt911_init();
@@ -724,6 +709,11 @@ extern "C" uint32_t display_28b_get_lvgl_stack_hwm(void)
 {
     if (s_lvgl_task_h == NULL) return 0U;
     return (uint32_t)uxTaskGetStackHighWaterMark(s_lvgl_task_h);
+}
+
+extern "C" uint32_t display_28b_get_vsync_count(void)
+{
+    return s_vsync_count;
 }
 
 extern "C" bool display_28b_lvgl_lock(int timeout_ms)

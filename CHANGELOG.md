@@ -2,6 +2,13 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.1.5] - 2026-12-07
+### Fixed
+- **Direct Octal PSRAM EDMA + Hardware VSYNC Row-0 Lock (`user_config.h`, `src/display_28b/display_28b.{h,cpp}`, `Differential_Pressure_Meter.ino`):**
+  - Eliminated permanent top-to-bottom vertical screen wrapping by setting `DPM_RGB_BOUNCE_LINES = 0U` (`bounce_buffer_size_px = 0`, `dma_burst_size = 64` at `12.0 MHz` / `31.0 Hz`), removing the `~992 ISR/s` software `bb_fb_index` bounce-buffer phase counter that slipped out of sync with `VSYNC` on missed interrupts.
+  - Enabled hardware `CONFIG_LCD_RGB_RESTART_IN_VSYNC=1` descriptor reset directly on every `VSYNC`, registered `rgb_on_vsync_cb` telemetry (`vsync=` in `STATUS`), queued `display_28b_restart_rgb()` across Wi-Fi portal start/stop transitions, and added `RGBRST` CLI command.
+  - Recovered `+36.3 KB` internal `DRAM0` (`161,012 B` free, `114,676 B` largest contiguous block on `COM5`) for Wi-Fi portal stability; verified `30.8 Hz` live VSYNC rate and `1,460 ms` (`921,654 B`) `SD_MMC` screenshot save with `I2C0_err=0`.
+
 ## [v0.1.4] - 2026-12-07
 ### Fixed
 - **Zero-Wrap Core 0 RGB GDMA & `12 MHz` Scanout (`boards/waveshare_s3_28b.h`, `user_config.h`, `src/display_28b/display_28b.cpp`, `src/ui/dpm_ui_core.cpp`):**

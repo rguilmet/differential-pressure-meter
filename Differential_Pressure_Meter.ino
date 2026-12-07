@@ -884,13 +884,15 @@ static void list_storage_dir(fs::FS *fs, const char *path)
 static void handle_cli_line(const char *cmd)
 {
     if (strcasecmp(cmd, "HELP") == 0) {
-        dpm_log_printf("[CLI] Commands: STATUS | SCAN | ZERO | RST | SHOT | TILE <0..6> | LOG | SNAP | WIFI | SETTIME YYYY-MM-DD HH:MM:SS | LS | TOUCH | TOUCH DBG | PCLK <MHz> | FBCHK <y0> <y1>\n");
+        dpm_log_printf("[CLI] Commands: STATUS | SCAN | ZERO | RST | SHOT | TILE <0..6> | LOG | SNAP | WIFI | SETTIME YYYY-MM-DD HH:MM:SS | LS | TOUCH | TOUCH DBG | PCLK <MHz> | RGBRST | FBCHK <y0> <y1>\n");
     } else if (strcasecmp(cmd, "STATUS") == 0) {
         DpmSnapshot_t s;
         dpm_get_snapshot(&s);
-        dpm_log_printf("[STATUS] FW=%s FIC=v%s up=%lus I2C0_err=%lu\n",
+        dpm_log_printf("[STATUS] FW=%s FIC=v%s up=%lus vsync=%lu I2C0_err=%lu\n",
                        DPM_FIRMWARE_VERSION, FIC_CORE_VERSION_STR,
-                       (unsigned long)(millis() / 1000U), (unsigned long)s.i2c0_errors);
+                       (unsigned long)(millis() / 1000U),
+                       (unsigned long)display_28b_get_vsync_count(),
+                       (unsigned long)s.i2c0_errors);
         dpm_log_printf("[STATUS] TCA=%d RTC=%d(valid=%d) TP=%d IMU=%d SDP=%d VEML=%d AS7341=%d\n",
                        s.tca9554_online, s.rtc_online, s.rtc_time_valid, s.gt911_online,
                        s.imu.online, s.pressure.online, s.veml.online, s.as7341.online);
@@ -954,6 +956,9 @@ static void handle_cli_line(const char *cmd)
     } else if (strncasecmp(cmd, "PCLK ", 5) == 0) {
         int mhz = atoi(cmd + 5);
         display_28b_set_pclk((uint32_t)mhz * 1000000U);
+    } else if (strcasecmp(cmd, "RGBRST") == 0) {
+        display_28b_restart_rgb();
+        dpm_log_printf("[LCD] RGB GDMA restart queued\n");
     } else if (strncasecmp(cmd, "FBCHK ", 6) == 0) {
         unsigned y0 = 0U, y1 = 0U;
         if (sscanf(cmd + 6, "%u %u", &y0, &y1) == 2) {
@@ -1226,6 +1231,8 @@ void loop()
     }
 
     // 6. Service on-demand Wi-Fi File Portal start/stop
+    static bool s_prev_wifi_active = false;
+    static bool s_prev_wifi_starting = false;
     if (s_req_wifi_toggle) {
         s_req_wifi_toggle = false;
         if (fic_web_portal_is_active() || fic_web_portal_is_starting()) {
@@ -1237,6 +1244,13 @@ void loop()
         }
     }
     fic_web_portal_handle();
+    const bool cur_wifi_active = fic_web_portal_is_active();
+    const bool cur_wifi_starting = fic_web_portal_is_starting();
+    if (cur_wifi_active != s_prev_wifi_active || cur_wifi_starting != s_prev_wifi_starting) {
+        s_prev_wifi_active = cur_wifi_active;
+        s_prev_wifi_starting = cur_wifi_starting;
+        display_28b_restart_rgb();
+    }
 
     // 7. Auto-dim backlight when idle (wakes instantly on GT911 touch)
     const uint16_t dim_s = g_dpm_settings.dim_timeout_s;

@@ -75,6 +75,11 @@ void     display_28b_fb_check_rows(uint16_t y0, uint16_t y1);
 uint32_t display_28b_get_lvgl_stack_hwm(void);
 
 /**
+ * @brief Returns monotonic VSYNC frame counter incremented in hardware VSYNC ISR.
+ */
+uint32_t display_28b_get_vsync_count(void);
+
+/**
  * @brief Lock-free RGB565 (little-endian) framebuffer capture handshake for fic_screenshot.
  *        Safe to invoke from Priority-1 loopTask without calling display_28b_lvgl_lock().
  */

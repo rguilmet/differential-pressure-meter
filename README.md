@@ -1,6 +1,6 @@
-# Differential Pressure & Light Meter (`v0.1.4`)
+# Differential Pressure & Light Meter (`v0.1.5`)
 
-![Version](https://img.shields.io/badge/Version-v0.1.4-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.1.5-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
 ![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.2.14-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)
@@ -15,7 +15,7 @@ Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelop
 
 | Subsystem | Device / Bus | Address / Pins | Purpose |
 |---|---|---|---|
-| **MCU / Display** | Waveshare `ESP32-S3-Touch-LCD-2.8B` (`ST7701S` RGB565 `480x640`, 16 MB Flash, 8 MB Octal PSRAM) | 3-wire SPI init (`GPIO 1/2`, `EXIO3`) -> 16-bit RGB (`31.0 Hz` @ `12 MHz`, Core 0 GDMA, `20 kHz` BL `GPIO 6`) | Portrait primary UI (`USB-C` down, pluggable `I2C0` bottom) |
+| **MCU / Display** | Waveshare `ESP32-S3-Touch-LCD-2.8B` (`ST7701S` RGB565 `480x640`, 16 MB Flash, 8 MB Octal PSRAM) | 3-wire SPI init (`GPIO 1/2`, `EXIO3`) -> 16-bit RGB (`31.0 Hz` @ `12 MHz`, direct PSRAM EDMA + VSYNC row-0 sync, `20 kHz` BL `GPIO 6`) | Portrait primary UI (`USB-C` down, pluggable `I2C0` bottom) |
 | **Touchscreen** | `GT911` capacitive (`I2C0`) | `0x5D`, `INT = GPIO 16`, `RST = EXIO2` | IRQ + release polling for sliders & buttons |
 | **IO Expander & Audio** | `TCA9554PWR` (`I2C0`) + Active Buzzer | `0x20`, `EXIO8` (bit 7 OUT), `EXIO5..7` (`IMU/RTC INT` INPUTs) | LCD/Touch/SD reset/CS & Priority-4 tactile/alarm beeps |
 | **IMU / Bubble Level** | `QMI8658C` 6-DOF (`I2C0`) | `0x6B` (`syncSmpl` 31.25 Hz) | Dual-axis zero-tare bullseye bubble level |
