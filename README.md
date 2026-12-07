@@ -1,11 +1,11 @@
-# Differential Pressure & Light Meter (`v0.1.3`)
+# Differential Pressure & Light Meter (`v0.1.4`)
 
-![Version](https://img.shields.io/badge/Version-v0.1.3-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.1.4-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
-![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.2.13-10b981.svg)
+![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.2.14-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)
 
-Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.2.13`).
+Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.2.14`).
 
 Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelope / house-to-outside ΔP**, **radon fan draw** (`+/-500 Pa` / `+/-2.007 inH2O`), **Pitot air velocity & CFM**, plus **ambient lux & 11-channel spectral/flicker analysis**.
 
@@ -15,7 +15,7 @@ Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelop
 
 | Subsystem | Device / Bus | Address / Pins | Purpose |
 |---|---|---|---|
-| **MCU / Display** | Waveshare `ESP32-S3-Touch-LCD-2.8B` (`ST7701S` RGB565 `480x640`, 16 MB Flash, 8 MB Octal PSRAM) | 3-wire SPI init (`GPIO 1/2`, `EXIO3`) -> 16-bit RGB (`35.1 Hz` @ `15 MHz`, `20 kHz` BL `GPIO 6`) | Portrait primary UI (`USB-C` down, pluggable `I2C0` bottom) |
+| **MCU / Display** | Waveshare `ESP32-S3-Touch-LCD-2.8B` (`ST7701S` RGB565 `480x640`, 16 MB Flash, 8 MB Octal PSRAM) | 3-wire SPI init (`GPIO 1/2`, `EXIO3`) -> 16-bit RGB (`31.0 Hz` @ `12 MHz`, Core 0 GDMA, `20 kHz` BL `GPIO 6`) | Portrait primary UI (`USB-C` down, pluggable `I2C0` bottom) |
 | **Touchscreen** | `GT911` capacitive (`I2C0`) | `0x5D`, `INT = GPIO 16`, `RST = EXIO2` | IRQ + release polling for sliders & buttons |
 | **IO Expander & Audio** | `TCA9554PWR` (`I2C0`) + Active Buzzer | `0x20`, `EXIO8` (bit 7 OUT), `EXIO5..7` (`IMU/RTC INT` INPUTs) | LCD/Touch/SD reset/CS & Priority-4 tactile/alarm beeps |
 | **IMU / Bubble Level** | `QMI8658C` 6-DOF (`I2C0`) | `0x6B` (`syncSmpl` 31.25 Hz) | Dual-axis zero-tare bullseye bubble level |

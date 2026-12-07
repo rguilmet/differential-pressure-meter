@@ -322,7 +322,7 @@ extern "C" bool dpm_settings_save_now(void)
             ok_sd = fic_json_write_atomic(SD_MMC, DPM_SETTINGS_PATH, DPM_SETTINGS_BAK_PATH,
                                           DPM_SETTINGS_TMP_PATH, payload, dpm_log_printf);
         }
-        if (dpm_storage_is_ffat_mounted()) {
+        if (!ok_sd && dpm_storage_is_ffat_mounted()) {
             ok_ffat = fic_json_write_atomic(FFat, DPM_SETTINGS_PATH, DPM_SETTINGS_BAK_PATH,
                                             DPM_SETTINGS_TMP_PATH, payload, dpm_log_printf);
         }

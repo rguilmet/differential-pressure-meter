@@ -70,6 +70,11 @@ void     display_28b_set_touch_debug(bool enable);
 void     display_28b_fb_check_rows(uint16_t y0, uint16_t y1);
 
 /**
+ * @brief Returns LVGL task minimum free stack (high-water mark) in bytes.
+ */
+uint32_t display_28b_get_lvgl_stack_hwm(void);
+
+/**
  * @brief Lock-free RGB565 (little-endian) framebuffer capture handshake for fic_screenshot.
  *        Safe to invoke from Priority-1 loopTask without calling display_28b_lvgl_lock().
  */

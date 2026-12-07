@@ -42,7 +42,24 @@ static FicBoardProfile_t        s_board_cfg    = fic_board_waveshare_s3_28b();
 static esp_io_expander_handle_t s_io_expander  = NULL;
 static bool                     s_tca_online   = false;
 static SemaphoreHandle_t        s_snap_mux     = NULL;
+static TaskHandle_t             s_sensor_task_h = NULL;
+static TaskHandle_t             s_uifeed_task_h = NULL;
 static DpmSnapshot_t            s_snap;
+
+static const char *reset_reason_str(esp_reset_reason_t r)
+{
+    switch (r) {
+        case ESP_RST_POWERON:   return "POWERON";
+        case ESP_RST_SW:        return "SW";
+        case ESP_RST_PANIC:     return "PANIC";
+        case ESP_RST_INT_WDT:   return "INT_WDT";
+        case ESP_RST_TASK_WDT:  return "TASK_WDT";
+        case ESP_RST_WDT:       return "RTC_WDT";
+        case ESP_RST_BROWNOUT:  return "BROWNOUT";
+        case ESP_RST_USB:       return "USB";
+        default:                return "OTHER";
+    }
+}
 
 // Rolling 1 Hz pressure history in Octal PSRAM (30 min = 1800 * 20 B = 36 KB)
 static DpmChartPoint_t         *s_p_hist       = NULL;
@@ -885,6 +902,11 @@ static void handle_cli_line(const char *cmd)
                        (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                        (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                        (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        dpm_log_printf("[STACK] HWM (B): loop=%lu lvgl=%lu uifeed=%lu sens=%lu\n",
+                       (unsigned long)uxTaskGetStackHighWaterMark(NULL),
+                       (unsigned long)display_28b_get_lvgl_stack_hwm(),
+                       s_uifeed_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_uifeed_task_h) : 0UL,
+                       s_sensor_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_sensor_task_h) : 0UL);
     } else if (strcasecmp(cmd, "SCAN") == 0) {
         dpm_request_i2c_rescan();
     } else if (strcasecmp(cmd, "ZERO") == 0) {
@@ -980,6 +1002,8 @@ void setup()
     dpm_log_printf("  Flash: %lu MB | PSRAM: %lu KB\n",
                    (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)),
                    (unsigned long)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024UL));
+    esp_reset_reason_t rst_r = esp_reset_reason();
+    dpm_log_printf("  Reset reason: %d (%s)\n", (int)rst_r, reset_reason_str(rst_r));
     dpm_log_printf("============================================================\n");
 
     s_snap_mux = xSemaphoreCreateMutex();
@@ -1069,9 +1093,9 @@ void setup()
 
     // 11. Launch Core 0 SensorTask & Core 1 UiFeedTask
     xTaskCreatePinnedToCore(sensor_task, "DpmSensors", DPM_SENSOR_TASK_STACK_BYTES,
-                            NULL, FIC_PRIO_UI_FEED, NULL, FIC_CORE_ACQ);
+                            NULL, FIC_PRIO_UI_FEED, &s_sensor_task_h, FIC_CORE_ACQ);
     xTaskCreatePinnedToCore(ui_feed_task, "DpmUiFeed", DPM_UIFEED_TASK_STACK_BYTES,
-                            NULL, FIC_PRIO_UI_FEED, NULL, FIC_CORE_UI);
+                            NULL, FIC_PRIO_UI_FEED, &s_uifeed_task_h, FIC_CORE_UI);
 
     if (g_dpm_settings.auto_log_boot) {
         dpm_storage_start_csv_log((DpmLogMode_t)g_dpm_settings.log_mode);
@@ -1172,8 +1196,27 @@ void loop()
     // 5. Service lock-free 24-bit BMP screenshot (480x640 = 921,654 B)
     if (s_req_screenshot) {
         s_req_screenshot = false;
+        dpm_beep(DPM_BEEP_CLICK);  // Confirm long-press / SHOT start immediately
+
+        const bool on_ffat = !dpm_storage_is_sd_mounted();
+        if (on_ffat) {
+            // Blank backlight cleanly during multi-second FFat SPI Flash write so user
+            // never sees temporary PSRAM-cache scanline glitches, then resync GDMA before wake.
+            vTaskDelay(pdMS_TO_TICKS(30));
+            dpm_set_backlight_pwm(0U);
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+
         char path[96] = {0};
-        if (dpm_storage_save_screenshot(path, sizeof(path))) {
+        bool ok = dpm_storage_save_screenshot(path, sizeof(path));
+
+        if (on_ffat) {
+            display_28b_restart_rgb();
+            vTaskDelay(pdMS_TO_TICKS(70));
+            dpm_set_backlight_pwm(s_screen_dimmed ? 10U : g_dpm_settings.brightness);
+        }
+
+        if (ok) {
             dpm_beep(DPM_BEEP_SHOT_OK);
             dpm_post_toast("Screenshot saved (BMP)", 2200U);
         } else {

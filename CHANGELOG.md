@@ -2,6 +2,19 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.1.4] - 2026-12-07
+### Fixed
+- **Zero-Wrap Core 0 RGB GDMA & `12 MHz` Scanout (`boards/waveshare_s3_28b.h`, `user_config.h`, `src/display_28b/display_28b.cpp`, `src/ui/dpm_ui_core.cpp`):**
+  - Pinned `esp_lcd_new_rgb_panel()` / `esp_lcd_panel_init()` to Core `0` (`FIC_CORE_ACQ`), isolating the RGB bounce-buffer GDMA ISR from Core `1` LVGL rendering and Flash/SD I/O.
+  - Lowered `DPM_RGB_PCLK_HZ` to `12.0 MHz` (`PLL240M / 20`, `31.0 Hz`) with `20`-line bounce buffers (`9,600 px`, `950 us` ISR margin) and switched tile navigation (`< Prev` / `Next >` / Home) to instant `LV_ANIM_OFF` switches.
+- **`FFat` BMP Screenshot TWDT & Display Stability (`Field_Instrument_Core` `fic_screenshot.cpp`, `Differential_Pressure_Meter.ino`):**
+  - Added `vTaskDelay(pdMS_TO_TICKS(1))` between every BMP chunk write in `fic_screenshot_save_bmp()` so `921,654 B` internal SPI Flash (`FFat`) captures never trip the FreeRTOS Task Watchdog.
+  - Added immediate click-beep confirmation on BOOT-button (`GPIO 0 >= 1.5 s`) or `SHOT` trigger, clean backlight blanking + `display_28b_restart_rgb()` resync around `FFat` captures, and `esp_reset_reason()` logging at boot. Verified live on `COM5` (`921654 bytes verified, 20308 ms`, zero reset).
+- **Quiet `I2C0` GT911 Polling (`src/display_28b/display_28b.cpp`):**
+  - Replaced high-rate `GPIO 16` `CHANGE` interrupt hammering with clean `30 ms` (`33 Hz`) polling, added `50 us` settle between register pointer TX and data RX, and suppressed idle `0x814E = 0x00` writes when `status == 0x00` (eliminating `I2C0_err` / `err=0x103` stalls -> `I2C0_err=0`).
+- **Task Stack & Flash Longevity Hardening (`user_config.h`, `src/ui/tile_meter.cpp`, `src/settings_manager/settings_manager.cpp`, `Differential_Pressure_Meter.ino`):**
+  - Moved the `1,200 B` sparkline history copy in `tile_meter_update()` to PSRAM, raised `DpmSensors` & `DpmUiFeed` stacks to `6,144 B`, added `[STACK] HWM` telemetry to `STATUS`, and skipped redundant `FFat` settings writes when `SD_MMC` is mounted.
+
 ## [v0.1.3] - 2026-12-07
 ### Fixed
 - **RGB LCD Anti-Underrun Timing & Zero-Wrap `FFat` Isolation (`boards/waveshare_s3_28b.h`, `user_config.h`, `src/display_28b/display_28b.cpp`, `src/storage/dpm_storage.cpp`, `src/settings_manager/settings_manager.cpp`, `Differential_Pressure_Meter.ino`):**

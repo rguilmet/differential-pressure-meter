@@ -2,6 +2,7 @@
 #include "../../user_config.h"
 #include "../dpm_math/dpm_math.h"
 
+#include <esp_heap_caps.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -528,24 +529,32 @@ void tile_meter_update(const DpmSnapshot_t *snap)
         dpm_ui_set_label_text(s_lbl_tare, "");
     }
 
-    // Sparkline redraw strictly when 1-Hz history tail or scale changes
-    DpmChartPoint_t pts[DPM_SPARKLINE_POINTS];
-    size_t n = dpm_get_pressure_history(pts, DPM_SPARKLINE_POINTS, 60U);
-    uint32_t tail_t = (n > 0U) ? pts[n - 1U].t_ms : 0U;
-    if (n > 0U && (tail_t != s_last_spark_pt_ms || n != s_last_spark_n || fabsf(rng_pa - s_last_spark_rng) > 0.05f)) {
-        s_last_spark_pt_ms = tail_t;
-        s_last_spark_n = n;
-        s_last_spark_rng = rng_pa;
-        int32_t y_hi = (int32_t)(rng_pa * 100.0f);
-        if (y_hi < 100) y_hi = 100;
-        lv_chart_set_axis_range(s_spark_chart, LV_CHART_AXIS_PRIMARY_Y, -y_hi, y_hi);
-        lv_chart_set_all_values(s_spark_chart, s_ser_inst, LV_CHART_POINT_NONE);
-        lv_chart_set_all_values(s_spark_chart, s_ser_ema, LV_CHART_POINT_NONE);
-        for (size_t i = 0; i < n; i++) {
-            lv_chart_set_next_value(s_spark_chart, s_ser_inst, (int32_t)(pts[i].dp_pa * 100.0f));
-            lv_chart_set_next_value(s_spark_chart, s_ser_ema,  (int32_t)(pts[i].ema_pa * 100.0f));
+    // Sparkline redraw strictly when 1-Hz history tail or scale changes (PSRAM buffer saves 1.2 KB task stack)
+    static DpmChartPoint_t *s_spark_pts = NULL;
+    if (s_spark_pts == NULL) {
+        s_spark_pts = (DpmChartPoint_t *)heap_caps_malloc(
+            sizeof(DpmChartPoint_t) * DPM_SPARKLINE_POINTS,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (s_spark_pts != NULL) {
+        DpmChartPoint_t *pts = s_spark_pts;
+        size_t n = dpm_get_pressure_history(pts, DPM_SPARKLINE_POINTS, 60U);
+        uint32_t tail_t = (n > 0U) ? pts[n - 1U].t_ms : 0U;
+        if (n > 0U && (tail_t != s_last_spark_pt_ms || n != s_last_spark_n || fabsf(rng_pa - s_last_spark_rng) > 0.05f)) {
+            s_last_spark_pt_ms = tail_t;
+            s_last_spark_n = n;
+            s_last_spark_rng = rng_pa;
+            int32_t y_hi = (int32_t)(rng_pa * 100.0f);
+            if (y_hi < 100) y_hi = 100;
+            lv_chart_set_axis_range(s_spark_chart, LV_CHART_AXIS_PRIMARY_Y, -y_hi, y_hi);
+            lv_chart_set_all_values(s_spark_chart, s_ser_inst, LV_CHART_POINT_NONE);
+            lv_chart_set_all_values(s_spark_chart, s_ser_ema, LV_CHART_POINT_NONE);
+            for (size_t i = 0; i < n; i++) {
+                lv_chart_set_next_value(s_spark_chart, s_ser_inst, (int32_t)(pts[i].dp_pa * 100.0f));
+                lv_chart_set_next_value(s_spark_chart, s_ser_ema,  (int32_t)(pts[i].ema_pa * 100.0f));
+            }
+            lv_chart_refresh(s_spark_chart);
         }
-        lv_chart_refresh(s_spark_chart);
     }
 
     // Change-checked button states

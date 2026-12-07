@@ -133,7 +133,7 @@ static void nav_prev_cb(lv_event_t *e)
     dpm_beep(DPM_BEEP_CLICK);
     display_28b_note_activity();
     uint8_t next_idx = (s_active_tile == 0U) ? (DPM_TILE_COUNT - 1U) : (uint8_t)(s_active_tile - 1U);
-    dpm_ui_select_tile(next_idx, true);
+    dpm_ui_select_tile(next_idx, false);
 }
 
 static void nav_next_cb(lv_event_t *e)
@@ -142,7 +142,7 @@ static void nav_next_cb(lv_event_t *e)
     dpm_beep(DPM_BEEP_CLICK);
     display_28b_note_activity();
     uint8_t next_idx = (uint8_t)((s_active_tile + 1U) % DPM_TILE_COUNT);
-    dpm_ui_select_tile(next_idx, true);
+    dpm_ui_select_tile(next_idx, false);
 }
 
 static void nav_home_cb(lv_event_t *e)
@@ -151,7 +151,7 @@ static void nav_home_cb(lv_event_t *e)
     if (s_active_tile != 0U) {
         dpm_beep(DPM_BEEP_CLICK);
         display_28b_note_activity();
-        dpm_ui_select_tile(0U, true);
+        dpm_ui_select_tile(0U, false);
     }
 }
 

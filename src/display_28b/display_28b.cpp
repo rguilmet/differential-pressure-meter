@@ -10,6 +10,7 @@
 #include <esp_heap_caps.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_rgb.h>
+#include <esp_rom_sys.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -30,6 +31,7 @@ static void                    *s_panel_fb0         = NULL;
 static esp_io_expander_handle_t s_io_exp            = NULL;
 static spi_device_handle_t      s_spi_dev           = NULL;
 static SemaphoreHandle_t        s_lvgl_mux          = NULL;
+static TaskHandle_t             s_lvgl_task_h       = NULL;
 static lv_display_t            *s_lv_disp           = NULL;
 static lv_indev_t              *s_lv_indev          = NULL;
 static esp_timer_handle_t       s_tick_timer        = NULL;
@@ -39,8 +41,6 @@ static uint8_t                 *s_draw_buf2         = NULL;
 static bool                     s_rotate_180        = false;
 static bool                     s_touch_online      = false;
 static bool                     s_touch_debug       = false;
-static volatile bool            s_touch_irq_flag    = false;
-static volatile uint32_t        s_touch_irq_count   = 0U;
 static uint32_t                 s_touch_backoff_ms  = 0U;
 static uint32_t                 s_last_touch_poll   = 0U;
 static uint32_t                 s_last_touch_act_ms = 0U;
@@ -263,13 +263,7 @@ static bool st7701_run_init_sequence(bool rotate_180)
 // =========================================================================
 // GT911 Capacitive Touch Controller (I2C0 0x5D, INT = GPIO 16, RST = EXIO2)
 // =========================================================================
-static void IRAM_ATTR gt911_isr(void)
-{
-    s_touch_irq_flag = true;
-    s_touch_irq_count = s_touch_irq_count + 1U;
-}
-
-// GT911 requires a STOP between the 16-bit big-endian address write and the data read
+// GT911 requires a STOP + brief settle between the 16-bit register pointer write and data read
 // (matching Waveshare Wire.endTransmission(true) + Wire.requestFrom()).
 static bool gt911_read_reg(uint16_t reg, uint8_t *buf, uint8_t len)
 {
@@ -284,6 +278,7 @@ static bool gt911_read_reg(uint16_t reg, uint8_t *buf, uint8_t len)
     uint8_t addr_be[2] = { (uint8_t)(reg >> 8), (uint8_t)(reg & 0xFFU) };
     esp_err_t err = i2c_master_transmit(dev, addr_be, 2U, 40);
     if (err == ESP_OK) {
+        esp_rom_delay_us(50);
         err = i2c_master_receive(dev, buf, len, 40);
     }
     fic_i2c_report_status(dev, "GT911Read", (int)err);
@@ -351,10 +346,9 @@ static bool gt911_init(void)
         s_touch_y_max = (uint16_t)DPM_LCD_V_RES;
     }
 
-    // Clear any stale touch ready flag before attaching IRQ
+    // Clear any stale touch ready flag (GT911 polled cleanly at 33 Hz without GPIO IRQ storms)
     gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
 
-    attachInterrupt(digitalPinToInterrupt(FIC_WS28B_TP_INT_PIN), gt911_isr, CHANGE);
     s_touch_online = true;
     dpm_log_printf("[TOUCH] GT911 ONLINE at 0x5D (ID=%c%c%c, cfg_ver=%u, cfg=%ux%u, live=%ux%u, int_mode=%u)\n",
                    (pid[0] >= 32 && pid[0] < 127) ? (char)pid[0] : '?',
@@ -379,10 +373,9 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         return;
     }
 
-    // Poll on IRQ edge or every 25 ms so taps and releases work regardless of 0x804D polarity
-    const bool due = s_touch_irq_flag || ((now - s_last_touch_poll) >= 25U);
+    // Poll cleanly every 30 ms (~33 Hz) without hammering I2C0 on idle interrupts
+    const bool due = ((now - s_last_touch_poll) >= 30U);
     if (due) {
-        s_touch_irq_flag = false;
         s_last_touch_poll = now;
 
         uint8_t status = 0U;
@@ -395,8 +388,9 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
         const bool was_pressed = s_touch_pressed;
         if ((status & 0x80U) == 0U) {
-            // Always clear 0x814E (matches Waveshare Arduino & ESP-IDF GT911 drivers)
-            gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
+            if (status != 0x00U) {
+                gt911_write_reg_byte(GT911_REG_STATUS, 0x00U);
+            }
             if (s_touch_pressed && (now - s_last_touch_act_ms) > 120U) {
                 s_touch_pressed = false;
             }
@@ -516,6 +510,30 @@ static void lvgl_port_task(void *arg)
 }
 
 // =========================================================================
+// Core 0 One-Shot RGB Panel Init (pins GDMA bounce ISR to Core 0!)
+// =========================================================================
+typedef struct {
+    const esp_lcd_rgb_panel_config_t *cfg;
+    esp_err_t                         err;
+    SemaphoreHandle_t                 done;
+} RgbInitCore0Args_t;
+
+static void rgb_panel_init_core0_task(void *arg)
+{
+    RgbInitCore0Args_t *a = (RgbInitCore0Args_t *)arg;
+    esp_err_t err = esp_lcd_new_rgb_panel(a->cfg, &s_panel_handle);
+    if (err == ESP_OK) {
+        esp_lcd_panel_reset(s_panel_handle);
+        err = esp_lcd_panel_init(s_panel_handle);
+    }
+    a->err = err;
+    if (a->done != NULL) {
+        xSemaphoreGive(a->done);
+    }
+    vTaskDelete(NULL);
+}
+
+// =========================================================================
 // Public API
 // =========================================================================
 extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
@@ -534,7 +552,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     const uint32_t pclk_hz = cfg->pclk_hz ? cfg->pclk_hz : DPM_RGB_PCLK_HZ;
     esp_lcd_rgb_panel_config_t rgb_cfg;
     memset(&rgb_cfg, 0, sizeof(rgb_cfg));
-    rgb_cfg.clk_src = LCD_CLK_SRC_PLL240M;  // Exact integer divider 240M/16 = 15.0 MHz (matches Waveshare Arduino)
+    rgb_cfg.clk_src = LCD_CLK_SRC_PLL240M;  // Exact integer divider 240M/20 = 12.0 MHz
     rgb_cfg.timings.pclk_hz = pclk_hz;
     rgb_cfg.timings.h_res = DPM_LCD_H_RES;
     rgb_cfg.timings.v_res = DPM_LCD_V_RES;
@@ -573,15 +591,23 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
     rgb_cfg.data_gpio_nums[15] = FIC_WS28B_RGB_DATA15;
     rgb_cfg.flags.fb_in_psram = true;
 
-    esp_err_t err = esp_lcd_new_rgb_panel(&rgb_cfg, &s_panel_handle);
-    if (err != ESP_OK) {
-        dpm_log_printf("[LCD ERR] esp_lcd_new_rgb_panel failed (0x%x)\n", (unsigned)err);
+    RgbInitCore0Args_t args = {
+        .cfg  = &rgb_cfg,
+        .err  = ESP_FAIL,
+        .done = xSemaphoreCreateBinary(),
+    };
+    if (args.done == NULL ||
+        xTaskCreatePinnedToCore(rgb_panel_init_core0_task, "DpmRgbInit", 4096U,
+                                &args, FIC_PRIO_LVGL, NULL, FIC_CORE_ACQ) != pdPASS) {
+        if (args.done != NULL) vSemaphoreDelete(args.done);
+        dpm_log_printf("[LCD ERR] Failed to launch Core 0 RGB init task\n");
         return false;
     }
-    esp_lcd_panel_reset(s_panel_handle);
-    err = esp_lcd_panel_init(s_panel_handle);
-    if (err != ESP_OK) {
-        dpm_log_printf("[LCD ERR] esp_lcd_panel_init failed (0x%x)\n", (unsigned)err);
+    xSemaphoreTake(args.done, pdMS_TO_TICKS(3000));
+    vSemaphoreDelete(args.done);
+
+    if (args.err != ESP_OK || s_panel_handle == NULL) {
+        dpm_log_printf("[LCD ERR] Core 0 RGB panel init failed (0x%x)\n", (unsigned)args.err);
         return false;
     }
     esp_lcd_rgb_panel_get_frame_buffer(s_panel_handle, 1, &s_panel_fb0);
@@ -589,7 +615,7 @@ extern "C" bool display_28b_init_panel_and_touch(const DpmDisplay28bCfg_t *cfg)
         memset(s_panel_fb0, 0, (size_t)DPM_LCD_H_RES * (size_t)DPM_LCD_V_RES * 2U);
     }
 
-    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, rot180=%d)\n",
+    dpm_log_printf("[LCD] 480x640 RGB565 panel ready (pclk=%.1f MHz, H=%u/%u/%u V=%u/%u/%u, bounce=%u px, core=0, rot180=%d)\n",
                    (double)pclk_hz / 1000000.0,
                    (unsigned)FIC_WS28B_RGB_HPW, (unsigned)FIC_WS28B_RGB_HBP, (unsigned)FIC_WS28B_RGB_HFP,
                    (unsigned)FIC_WS28B_RGB_VPW, (unsigned)FIC_WS28B_RGB_VBP, (unsigned)FIC_WS28B_RGB_VFP,
@@ -681,7 +707,7 @@ extern "C" bool display_28b_start_lvgl(const DpmDisplay28bCfg_t *cfg)
         DPM_LVGL_TASK_STACK_BYTES,
         NULL,
         FIC_PRIO_LVGL,
-        NULL,
+        &s_lvgl_task_h,
         FIC_CORE_UI);
     if (ok != pdPASS) {
         dpm_log_printf("[LVGL ERR] Failed to spawn DpmLvgl task\n");
@@ -692,6 +718,12 @@ extern "C" bool display_28b_start_lvgl(const DpmDisplay28bCfg_t *cfg)
                    FIC_CORE_UI, (unsigned)FIC_PRIO_LVGL,
                    (unsigned)(draw_bytes / 1024U), draw_in_sram ? "SRAM" : "PSRAM");
     return true;
+}
+
+extern "C" uint32_t display_28b_get_lvgl_stack_hwm(void)
+{
+    if (s_lvgl_task_h == NULL) return 0U;
+    return (uint32_t)uxTaskGetStackHighWaterMark(s_lvgl_task_h);
 }
 
 extern "C" bool display_28b_lvgl_lock(int timeout_ms)
@@ -771,10 +803,10 @@ extern "C" void display_28b_log_touch_diag(void)
     uint16_t lx = (uint16_t)(((uint16_t)live_res[1] << 8) | live_res[0]);
     uint16_t ly = (uint16_t)(((uint16_t)live_res[3] << 8) | live_res[2]);
 
-    dpm_log_printf("[TOUCH DIAG] online=%d dbg=%d GPIO16=%d irqs=%lu presses=%lu last=(%ld,%ld) raw=(%ld,%ld)\n",
+    dpm_log_printf("[TOUCH DIAG] online=%d dbg=%d GPIO16=%d presses=%lu last=(%ld,%ld) raw=(%ld,%ld)\n",
                    s_touch_online ? 1 : 0, s_touch_debug ? 1 : 0,
                    digitalRead(FIC_WS28B_TP_INT_PIN),
-                   (unsigned long)s_touch_irq_count, (unsigned long)s_touch_press_count,
+                   (unsigned long)s_touch_press_count,
                    (long)s_touch_x, (long)s_touch_y,
                    (long)s_last_raw_x, (long)s_last_raw_y);
     dpm_log_printf("[TOUCH DIAG] ID=%c%c%c(%d) cfg_ver=%u(%d) cfg=%ux%u(%d) live=%ux%u(%d) int_mode=%u(%d) status=0x%02X(%d)\n",
