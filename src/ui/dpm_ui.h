@@ -25,6 +25,11 @@ void dpm_ui_update(const DpmSnapshot_t *snap);
  */
 void dpm_ui_select_tile(uint8_t tile_idx, bool animate);
 
+/**
+ * @brief Return active tile index (0..6).
+ */
+uint8_t dpm_ui_get_active_tile(void);
+
 #ifdef __cplusplus
 }
 #endif

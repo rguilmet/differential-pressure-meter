@@ -16,6 +16,8 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <bus/fic_i2c_bsp.h>
+#include <diag/fic_log_ctrl.h>
+#include <diag/fic_ui_sim.h>
 
 // GT911 16-bit big-endian register addresses
 #define GT911_REG_CONFIG_VER   0x8047U
@@ -372,12 +374,30 @@ static bool gt911_init(void)
 static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
+    const uint32_t now = millis();
+    int16_t sim_x = 0;
+    int16_t sim_y = 0;
+    bool sim_pressed = false;
+    if (fic_ui_sim_poll_touch(now, &sim_x, &sim_y, &sim_pressed)) {
+        if (sim_x < 0) sim_x = 0;
+        if (sim_y < 0) sim_y = 0;
+        if (sim_x >= (int16_t)DPM_LCD_H_RES) sim_x = (int16_t)DPM_LCD_H_RES - 1;
+        if (sim_y >= (int16_t)DPM_LCD_V_RES) sim_y = (int16_t)DPM_LCD_V_RES - 1;
+        s_touch_x = sim_x;
+        s_touch_y = sim_y;
+        s_touch_pressed = sim_pressed;
+        s_last_activity_ms = now;
+        data->point.x = sim_x;
+        data->point.y = sim_y;
+        data->state = sim_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        return;
+    }
+
     if (!s_touch_online) {
         data->state = LV_INDEV_STATE_RELEASED;
         return;
     }
 
-    const uint32_t now = millis();
     if ((int32_t)(now - s_touch_backoff_ms) < 0) {
         data->state = LV_INDEV_STATE_RELEASED;
         return;
@@ -517,8 +537,9 @@ static void lvgl_port_task(void *arg)
             int32_t base_snap = s_base_vsync_dt_us;
             s_rgb_heal_count = s_rgb_heal_count + 1U;
             display_28b_restart_rgb();
-            dpm_log_printf("[LCD] Auto-healed RGB phase drift (dt=%ld us, base=%ld us, heals=%lu)\n",
-                           (long)dt_snap, (long)base_snap, (unsigned long)s_rgb_heal_count);
+            FIC_LOG_FLT(FIC_LVL_WARN, FIC_CAT_DISP,
+                        "ev=RGB_HEAL;dt_us=%ld;base_us=%ld;heals=%lu",
+                        (long)dt_snap, (long)base_snap, (unsigned long)s_rgb_heal_count);
         }
 
         // Guarantee >= 10 ms yield so Priority-1 loop() (CLI, SD/FFat, shots, Wi-Fi) is never starved

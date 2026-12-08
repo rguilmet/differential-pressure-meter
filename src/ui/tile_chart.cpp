@@ -88,6 +88,7 @@ void tile_chart_create(lv_obj_t *parent)
                                   &lv_font_montserrat_16, yauto_btn_cb, NULL, NULL);
     s_btn_pause = dpm_ui_make_btn(row, "PAUSE", 96, 46, DPM_COL_BTN,
                                   &lv_font_montserrat_16, pause_btn_cb, NULL, NULL);
+    fic_ui_attach_scroll_indicators(row, DPM_COL_ACCENT, DPM_COL_DIM);
 
     // Tall chart card (y = 84..420, h = 336)
     lv_obj_t *cc = dpm_ui_make_card(parent, 456, 336, 6);

@@ -3,6 +3,7 @@
 #include "../display_28b/display_28b.h"
 
 #include <Arduino.h>
+#include <diag/fic_device_life.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/portmacro.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@ static bool         s_toast_has_new = false;
 static uint32_t     s_toast_hide_at = 0U;
 static lv_obj_t    *s_toast_box = NULL;
 static lv_obj_t    *s_toast_lbl = NULL;
+static lv_obj_t    *s_rem_border = NULL;
+static bool         s_rem_border_shown = false;
 
 static const char *kScreenTitles[DPM_TILE_COUNT] = {
     "1/7: Meter",
@@ -122,6 +125,7 @@ static void refresh_nav_highlight(uint8_t idx)
 {
     if (idx >= DPM_TILE_COUNT) idx = 0U;
     s_active_tile = idx;
+    fic_device_life_note_tile(idx);
     if (s_nav_title_lbl != NULL) {
         dpm_ui_set_label_text(s_nav_title_lbl, kScreenTitles[idx]);
     }
@@ -183,6 +187,11 @@ extern "C" void dpm_ui_select_tile(uint8_t tile_idx, bool animate)
     if (tile_idx >= DPM_TILE_COUNT || s_tileview == NULL || s_tiles[tile_idx] == NULL) return;
     lv_tileview_set_tile(s_tileview, s_tiles[tile_idx], animate ? LV_ANIM_ON : LV_ANIM_OFF);
     refresh_nav_highlight(tile_idx);
+}
+
+extern "C" uint8_t dpm_ui_get_active_tile(void)
+{
+    return s_active_tile;
 }
 
 extern "C" void dpm_ui_create(void)
@@ -302,6 +311,20 @@ extern "C" void dpm_ui_create(void)
     lv_obj_set_style_text_font(s_toast_lbl, &lv_font_montserrat_16, 0);
     lv_label_set_text(s_toast_lbl, "");
     lv_obj_center(s_toast_lbl);
+
+    // 5. Top-layer non-clickable 2 px magenta perimeter border when HTTP remote control is armed
+    s_rem_border = lv_obj_create(lv_layer_top());
+    lv_obj_set_pos(s_rem_border, 0, 0);
+    lv_obj_set_size(s_rem_border, 480, 640);
+    lv_obj_set_style_bg_opa(s_rem_border, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(s_rem_border, lv_color_hex(0xE040FB), 0);
+    lv_obj_set_style_border_width(s_rem_border, 2, 0);
+    lv_obj_set_style_radius(s_rem_border, 0, 0);
+    lv_obj_set_style_pad_all(s_rem_border, 0, 0);
+    lv_obj_set_clickable(s_rem_border, false);
+    lv_obj_set_scrollable(s_rem_border, false);
+    lv_obj_set_hidden(s_rem_border, true);
+    s_rem_border_shown = false;
 }
 
 extern "C" void dpm_ui_update(const DpmSnapshot_t *snap)
@@ -319,6 +342,12 @@ extern "C" void dpm_ui_update(const DpmSnapshot_t *snap)
         case 5: tile_logging_update(snap);  break;
         case 6: tile_settings_update(snap); break;
         default: break;
+    }
+
+    // Update remote-control perimeter frame
+    if (s_rem_border != NULL && snap->remote_cmd_armed != s_rem_border_shown) {
+        s_rem_border_shown = snap->remote_cmd_armed;
+        lv_obj_set_hidden(s_rem_border, !s_rem_border_shown);
     }
 
     // Update toast banner

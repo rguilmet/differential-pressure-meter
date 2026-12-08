@@ -208,6 +208,7 @@ void tile_stats_create(lv_obj_t *parent)
         dpm_ui_make_btn(drow, dnames[i], 96, 44, DPM_COL_BTN, &lv_font_montserrat_16,
                         set_duct_preset_cb, (void *)(intptr_t)dareas_x10[i], NULL);
     }
+    fic_ui_attach_scroll_indicators(drow, DPM_COL_ACCENT, DPM_COL_DIM);
 
     // K-factor adjustment row
     lv_obj_t *bk_m  = dpm_ui_make_btn(c3, "K-.05", 102, 46, DPM_COL_BTN, &lv_font_montserrat_16, step_k_cb, (void *)(intptr_t)-5, NULL);

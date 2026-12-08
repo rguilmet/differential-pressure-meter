@@ -109,6 +109,7 @@ void tile_logging_create(lv_obj_t *parent)
         s_btn_rates[i] = dpm_ui_make_btn(rrow, rl, 86, 44, DPM_COL_BTN,
                                          &lv_font_montserrat_16, rate_cb, (void *)(uintptr_t)kRatesHz[i], NULL);
     }
+    fic_ui_attach_scroll_indicators(rrow, DPM_COL_ACCENT, DPM_COL_DIM);
 
     // Primary Record & Snapshot Action Row
     lv_obj_t *arow = lv_obj_create(parent);

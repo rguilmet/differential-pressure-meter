@@ -421,6 +421,7 @@ void tile_meter_create(lv_obj_t *parent)
     dpm_ui_make_btn(row, "RNG -", 110, 50, DPM_COL_BTN, &lv_font_montserrat_24, btn_rng_dec_cb, NULL, NULL);
     dpm_ui_make_btn(row, "RNG +", 110, 50, DPM_COL_BTN, &lv_font_montserrat_24, btn_rng_inc_cb, NULL, NULL);
     dpm_ui_make_btn(row, "RST",   100, 50, DPM_COL_BTN, &lv_font_montserrat_24, btn_rst_cb, NULL, NULL);
+    fic_ui_attach_scroll_indicators(row, DPM_COL_ACCENT, DPM_COL_DIM);
 }
 
 void tile_meter_update(const DpmSnapshot_t *snap)

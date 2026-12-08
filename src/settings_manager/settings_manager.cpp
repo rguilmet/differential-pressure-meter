@@ -98,6 +98,7 @@ extern "C" void dpm_settings_set_defaults(DpmSettings_t *s)
     s->bat_cal_factor = DPM_BAT_DEFAULT_CAL;
     s->bat_capacity_mah = DPM_BAT_DEFAULT_MAH;
     s->utc_offset_min = -300;    // EST (-05:00)
+    copy_str_safe(s->timezone_label, sizeof(s->timezone_label), "EST");
     s->dst_enabled = false;
     s->log_mode = DPM_LOG_MODE_PRESSURE;
     s->log_rate_hz = 2U;
@@ -105,6 +106,8 @@ extern "C" void dpm_settings_set_defaults(DpmSettings_t *s)
     s->serial_log_enabled = false;  // Only enable on MicroSD; avoid FFat SPI flash stalls on RGB panel
     s->active_tag_idx = 0U;
     s->as7341_led_enabled = false;
+    s->remote_cmd_enabled = false;
+    s->remote_cmd_token[0] = '\0';
     s->wifi_ssid[0] = '\0';
     s->wifi_password[0] = '\0';
     copy_str_safe(s->ap_ssid, sizeof(s->ap_ssid), DPM_DEFAULT_AP_SSID);
@@ -173,11 +176,26 @@ static void parse_doc_into_settings(const JsonDocument &doc, DpmSettings_t *s)
         int v = doc["bat_capacity_mah"].as<int>();
         if (v >= 200 && v <= 20000) s->bat_capacity_mah = (uint16_t)v;
     }
-    if (doc["utc_offset_min"].is<int>()) {
-        int v = doc["utc_offset_min"].as<int>();
-        if (v >= -720 && v <= 840) s->utc_offset_min = (int16_t)v;
+    const char *tz_off_keys[] = { "minutesOffsetToUTC", "offsetToUTCminutes", "utc_offset_min" };
+    for (size_t i = 0U; i < 3U; i++) {
+        if (doc[tz_off_keys[i]].is<int>()) {
+            int v = doc[tz_off_keys[i]].as<int>();
+            if (v >= -720 && v <= 840) {
+                s->utc_offset_min = (int16_t)v;
+                break;
+            }
+        }
+    }
+    const char *tz_lbl_keys[] = { "timezone_label", "timezonelabel" };
+    const char *tz_lbl = fic_json_pick_first_str(doc, tz_lbl_keys, 2U);
+    if (tz_lbl != NULL && tz_lbl[0] != '\0') {
+        copy_str_safe(s->timezone_label, sizeof(s->timezone_label), tz_lbl);
     }
     if (doc["dst_enabled"].is<bool>()) s->dst_enabled = doc["dst_enabled"].as<bool>();
+    if (doc["remote_cmd_enabled"].is<bool>()) s->remote_cmd_enabled = doc["remote_cmd_enabled"].as<bool>();
+    if (doc["remote_cmd_token"].is<const char *>()) {
+        copy_str_safe(s->remote_cmd_token, sizeof(s->remote_cmd_token), doc["remote_cmd_token"].as<const char *>());
+    }
     if (doc["log_mode"].is<int>()) {
         int v = doc["log_mode"].as<int>();
         if (v >= 0 && v < (int)DPM_LOG_MODE_COUNT) s->log_mode = (uint8_t)v;
@@ -245,7 +263,8 @@ static String serialize_settings(const DpmSettings_t &s)
     doc["buzzer_alarm"] = s.buzzer_alarm;
     doc["bat_cal_factor"] = s.bat_cal_factor;
     doc["bat_capacity_mah"] = s.bat_capacity_mah;
-    doc["utc_offset_min"] = s.utc_offset_min;
+    doc["minutesOffsetToUTC"] = s.utc_offset_min;
+    doc["timezone_label"] = s.timezone_label;
     doc["dst_enabled"] = s.dst_enabled;
     doc["log_mode"] = s.log_mode;
     doc["log_rate_hz"] = s.log_rate_hz;
@@ -253,6 +272,8 @@ static String serialize_settings(const DpmSettings_t &s)
     doc["serial_log_enabled"] = s.serial_log_enabled;
     doc["active_tag_idx"] = s.active_tag_idx;
     doc["as7341_led_enabled"] = s.as7341_led_enabled;
+    doc["remote_cmd_enabled"] = s.remote_cmd_enabled;
+    doc["remote_cmd_token"] = s.remote_cmd_token;
     doc["wifi_ssid"] = s.wifi_ssid;
     doc["wifi_password"] = s.wifi_password;
     doc["ap_ssid"] = s.ap_ssid;
@@ -371,4 +392,32 @@ extern "C" bool dpm_settings_get_ap_creds(char *ssid_out, size_t ssid_sz, char *
     copy_str_safe(pass_out, pass_sz, g_dpm_settings.ap_password);
     dpm_settings_unlock();
     return true;
+}
+
+extern "C" bool dpm_settings_is_remote_cmd_enabled(void)
+{
+    dpm_settings_lock(0);
+    bool en = g_dpm_settings.remote_cmd_enabled;
+    dpm_settings_unlock();
+    return en;
+}
+
+extern "C" bool dpm_settings_get_remote_cmd_token(char *token_out, size_t token_sz)
+{
+    dpm_settings_lock(0);
+    copy_str_safe(token_out, token_sz, g_dpm_settings.remote_cmd_token);
+    bool has = (g_dpm_settings.remote_cmd_token[0] != '\0');
+    dpm_settings_unlock();
+    return has;
+}
+
+extern "C" int16_t dpm_settings_get_effective_utc_offset_min(void)
+{
+    dpm_settings_lock(0);
+    int16_t off = g_dpm_settings.utc_offset_min;
+    if (g_dpm_settings.dst_enabled) {
+        off = (int16_t)(off + 60);
+    }
+    dpm_settings_unlock();
+    return off;
 }

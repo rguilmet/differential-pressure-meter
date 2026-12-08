@@ -1,8 +1,10 @@
 #include "dpm_ui_internal.h"
 #include "../../user_config.h"
 #include "../dpm_math/dpm_math.h"
+#include "../settings_manager/settings_manager.h"
 
 #include <Field_Instrument_Core.h>
+#include <diag/fic_log_ctrl.h>
 #include <stdio.h>
 
 static lv_obj_t *s_btn_presets[DPM_PRESET_COUNT] = {NULL};
@@ -198,6 +200,7 @@ static void step_tz_cb(lv_event_t *e)
     if (v > 840) v = 840;
     g_dpm_settings.utc_offset_min = (int16_t)v;
     dpm_settings_unlock();
+    fic_log_ctrl_set_tz(dpm_settings_get_effective_utc_offset_min(), g_dpm_settings.timezone_label);
     dpm_mark_settings_dirty();
 }
 
@@ -208,6 +211,7 @@ static void toggle_dst_cb(lv_event_t *e)
     dpm_settings_lock(0);
     g_dpm_settings.dst_enabled = !g_dpm_settings.dst_enabled;
     dpm_settings_unlock();
+    fic_log_ctrl_set_tz(dpm_settings_get_effective_utc_offset_min(), g_dpm_settings.timezone_label);
     dpm_mark_settings_dirty();
 }
 
@@ -271,6 +275,7 @@ void tile_settings_create(lv_obj_t *parent)
         s_btn_presets[i] = dpm_ui_make_btn(prow, ps->short_name, 106, 44, DPM_COL_BTN,
                                            &lv_font_montserrat_16, preset_cb, (void *)(uintptr_t)i, NULL);
     }
+    fic_ui_attach_scroll_indicators(prow, DPM_COL_ACCENT, DPM_COL_DIM);
 
     lv_obj_t *b;
     b = dpm_ui_make_btn(c1, "PRI: inH2O", 142, 44, DPM_COL_BTN, &lv_font_montserrat_16, cycle_u1_cb, NULL, &s_lbl_u1);
@@ -285,6 +290,7 @@ void tile_settings_create(lv_obj_t *parent)
     dpm_ui_make_btn(arow, "ACQ: 10Hz",   126, 44, DPM_COL_BTN, &lv_font_montserrat_16, cycle_srate_cb, NULL, &s_lbl_srate);
     dpm_ui_make_btn(arow, "SDP: DP AVG", 142, 44, DPM_COL_BTN, &lv_font_montserrat_16, cycle_sdpmode_cb, NULL, &s_lbl_sdpmode);
     dpm_ui_make_btn(arow, "SAVE 0: OFF", 136, 44, DPM_COL_BTN, &lv_font_montserrat_16, toggle_pzero_cb, NULL, &s_lbl_pzero);
+    fic_ui_attach_scroll_indicators(arow, DPM_COL_ACCENT, DPM_COL_DIM);
 
     lv_obj_t *hint = lv_label_create(c1);
     lv_obj_set_pos(hint, 0, 192);
@@ -363,6 +369,7 @@ void tile_settings_create(lv_obj_t *parent)
     dpm_ui_make_btn(rrow, "m+1",  72, 44, DPM_COL_BTN, &lv_font_montserrat_16, rtc_step_cb, (void *)(intptr_t)5, NULL);
     dpm_ui_make_btn(rrow, "m+10", 80, 44, DPM_COL_BTN, &lv_font_montserrat_16, rtc_step_cb, (void *)(intptr_t)6, NULL);
     dpm_ui_make_btn(rrow, "APPLY", 112, 44, DPM_COL_BTN_ACTIVE, &lv_font_montserrat_16, rtc_apply_cb, NULL, NULL);
+    fic_ui_attach_scroll_indicators(rrow, DPM_COL_ACCENT, DPM_COL_DIM);
 
     // Card 4: Wi-Fi File Portal & NTP Sync
     lv_obj_t *c4 = dpm_ui_make_card(parent, 456, 140, 10);
@@ -457,9 +464,9 @@ void tile_settings_update(const DpmSnapshot_t *snap)
     dpm_ui_set_label_text(s_lbl_rtc_now, buf);
     dpm_ui_set_text_color(s_lbl_rtc_now, snap->rtc_time_valid ? DPM_COL_TEXT : DPM_COL_AMBER);
 
-    snprintf(buf, sizeof(buf), "UTC%+d:%02d",
+    snprintf(buf, sizeof(buf), "UTC%+d %s",
              (int)(g_dpm_settings.utc_offset_min / 60),
-             (int)((g_dpm_settings.utc_offset_min < 0 ? -g_dpm_settings.utc_offset_min : g_dpm_settings.utc_offset_min) % 60));
+             g_dpm_settings.timezone_label);
     dpm_ui_set_label_text(s_lbl_tz, buf);
     dpm_ui_set_label_text(s_lbl_dst, g_dpm_settings.dst_enabled ? "DST: ON +1h" : "DST: OFF");
 

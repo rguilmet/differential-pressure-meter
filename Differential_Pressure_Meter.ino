@@ -3,7 +3,7 @@
 // Standalone multi-purpose Differential Pressure & Light/Spectral Meter
 // Target: Waveshare ESP32-S3-Touch-LCD-2.8B (ST7701S 480x640 RGB + GT911)
 // External I2C0 Sensors: SDP810-500Pa (0x25), VEML7700 (0x10), AS7341 (0x39)
-// Shared Core: Field_Instrument_Core >= v1.2.12
+// Shared Core: Field_Instrument_Core >= v1.3.0
 // =========================================================================
 
 #include <Arduino.h>
@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "user_config.h"
 #include <Field_Instrument_Core.h>
@@ -45,21 +46,6 @@ static SemaphoreHandle_t        s_snap_mux     = NULL;
 static TaskHandle_t             s_sensor_task_h = NULL;
 static TaskHandle_t             s_uifeed_task_h = NULL;
 static DpmSnapshot_t            s_snap;
-
-static const char *reset_reason_str(esp_reset_reason_t r)
-{
-    switch (r) {
-        case ESP_RST_POWERON:   return "POWERON";
-        case ESP_RST_SW:        return "SW";
-        case ESP_RST_PANIC:     return "PANIC";
-        case ESP_RST_INT_WDT:   return "INT_WDT";
-        case ESP_RST_TASK_WDT:  return "TASK_WDT";
-        case ESP_RST_WDT:       return "RTC_WDT";
-        case ESP_RST_BROWNOUT:  return "BROWNOUT";
-        case ESP_RST_USB:       return "USB";
-        default:                return "OTHER";
-    }
-}
 
 // Rolling 1 Hz pressure history in Octal PSRAM (30 min = 1800 * 20 B = 36 KB)
 static DpmChartPoint_t         *s_p_hist       = NULL;
@@ -113,10 +99,10 @@ static volatile bool            s_hold_active       = false;
 static volatile bool            s_light_hold_active = false;
 static bool                     s_screen_dimmed     = false;
 static char                     s_wifi_status[48]   = "Idle";
-
-// Serial CLI line buffer
-static char                     s_cli_buf[96];
-static size_t                   s_cli_len = 0;
+static volatile uint32_t        s_remote_cmd_rx_ms  = 0U;
+static volatile bool            s_touch_dbg_active  = false;
+static FicStatAgg_t             s_agg_p_60s;
+static uint32_t                 s_last_agg_ms       = 0U;
 
 // =========================================================================
 // Backlight PWM (GPIO 6, 20 kHz 10-bit LEDC - matches Waveshare 2.8B demo)
@@ -145,8 +131,7 @@ extern "C" int dpm_log_printf(const char *fmt, ...)
     int n = vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
     if (n > 0) {
-        size_t len = ((size_t)n >= sizeof(buf)) ? (sizeof(buf) - 1U) : (size_t)n;
-        fic_core_log_write((const uint8_t *)buf, len);
+        (void)fic_log_ctrl_write_raw_line(buf);
     }
     return n;
 }
@@ -339,6 +324,8 @@ static void portal_on_set_time(uint16_t y, uint8_t mo, uint8_t d, uint8_t h, uin
     // fic_web_portal supplies UTC datetime on NTP / Set Time
     fic_rtc_set_from_utc(y, mo, d, h, mi, s, true);
     dpm_sensors_rtc_mark_valid(true);
+    fic_log_ctrl_note_clock_sync("NTP");
+    fic_device_life_note_utc_valid((uint32_t)time(NULL));
     dpm_post_toast("RTC synced from Portal/NTP", 2200U);
 }
 
@@ -348,8 +335,14 @@ static void portal_on_file_uploaded(const char *filename, const char *fs_key)
     if (filename != NULL && strstr(filename, "settings.json") != NULL) {
         dpm_settings_load();
         dpm_set_backlight_pwm(g_dpm_settings.brightness);
+        fic_log_ctrl_set_tz(dpm_settings_get_effective_utc_offset_min(), g_dpm_settings.timezone_label);
         dpm_post_toast("settings.json reloaded", 2000U);
     }
+}
+
+static void portal_on_remote_cmd_rx(void)
+{
+    s_remote_cmd_rx_ms = millis();
 }
 
 static bool portal_is_write_locked(char *reason_out, size_t reason_sz)
@@ -387,6 +380,9 @@ static void configure_web_portal(void)
     wcfg.on_set_time_cb = portal_on_set_time;
     wcfg.on_file_uploaded_cb = portal_on_file_uploaded;
     wcfg.is_write_locked_cb = portal_is_write_locked;
+    wcfg.is_remote_cmd_enabled_cb = dpm_settings_is_remote_cmd_enabled;
+    wcfg.get_remote_cmd_token_cb = dpm_settings_get_remote_cmd_token;
+    wcfg.on_remote_cmd_rx_cb = portal_on_remote_cmd_rx;
     wcfg.log_cb = dpm_log_printf;
     fic_web_portal_configure(&wcfg);
 }
@@ -524,6 +520,7 @@ static void sensor_task(void *arg)
                     bool save_z = g_dpm_settings.persist_zero;
                     dpm_settings_unlock();
                     if (save_z) dpm_mark_settings_dirty();
+                    fic_device_life_note_calibration((uint32_t)time(NULL), "SDP_ZERO");
                     dpm_beep(DPM_BEEP_ZERO_OK);
                     char msg[48];
                     snprintf(msg, sizeof(msg), "Zero set (%+.2f Pa)", (double)z);
@@ -580,6 +577,7 @@ static void sensor_task(void *arg)
 
                     if (s_p_stats.count == 0U) s_snap.pressure.session_start_ms = now;
                     dpm_welford_push(&s_p_stats, tared);
+                    fic_stat_agg_push(&s_agg_p_60s, tared);
 
                     float vel = 0.0f, cfm = 0.0f, m3h = 0.0f;
                     dpm_math_compute_pitot_flow(tared, smp.temperature_c,
@@ -762,7 +760,29 @@ static void sensor_task(void *arg)
             }
         }
 
-        // 7. Feed PSRAM CSV ring logger at configured log_rate_hz (non-blocking memcpy!)
+        // 7. Periodic 60 s Aggregated KPI summary (L1|...|AGG|INFO|SENS|...)
+        if (s_last_agg_ms == 0U) {
+            s_last_agg_ms = now;
+        } else if ((now - s_last_agg_ms) >= 60000U) {
+            s_last_agg_ms = now;
+            if (s_agg_p_60s.count > 0U) {
+                uint32_t r_vs = 0U, r_bb = 0U, r_heals = 0U;
+                int32_t r_dt = 0, r_base = 0;
+                display_28b_get_rgb_diag(&r_vs, &r_bb, &r_dt, &r_base, &r_heals);
+                FIC_LOG_AGG(FIC_CAT_SENS,
+                            "win_s=60;n=%lu;dp_min=%.2f;dp_max=%.2f;dp_mean=%.2f;dram=%lu;i2c0_err=%lu;heals=%lu",
+                            (unsigned long)s_agg_p_60s.count,
+                            (double)s_agg_p_60s.min_val,
+                            (double)s_agg_p_60s.max_val,
+                            (double)fic_stat_agg_mean(&s_agg_p_60s),
+                            (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                            (unsigned long)fic_i2c_get_bus_err_count(0U),
+                            (unsigned long)r_heals);
+                fic_stat_agg_reset(&s_agg_p_60s);
+            }
+        }
+
+        // 8. Feed PSRAM CSV ring logger at configured log_rate_hz (non-blocking memcpy!)
         if (dpm_storage_is_csv_log_active()) {
             uint8_t lhz = g_dpm_settings.log_rate_hz ? g_dpm_settings.log_rate_hz : 2U;
             uint32_t lper = 1000U / (uint32_t)lhz;
@@ -833,6 +853,7 @@ static void ui_feed_task(void *arg)
                 s_snap.dram_free_bytes = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
                 s_snap.dram_largest_bytes = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
                 s_snap.psram_free_bytes = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+                fic_device_life_tick_runtime(now / 1000U, s_snap.dram_free_bytes);
                 xSemaphoreGive(s_snap_mux);
             }
         }
@@ -841,6 +862,8 @@ static void ui_feed_task(void *arg)
         dpm_get_snapshot(&snap);
         snap.hold_active = s_hold_active;
         snap.light_hold_active = s_light_hold_active;
+        snap.remote_cmd_armed = fic_web_portal_is_remote_cmd_armed();
+        snap.remote_cmd_rx_ms = s_remote_cmd_rx_ms;
         snap.uptime_ms = now;
 
         if (display_28b_lvgl_lock(40)) {
@@ -853,149 +876,343 @@ static void ui_feed_task(void *arg)
 }
 
 // =========================================================================
-// USB-CDC Serial Diagnostic CLI (runs on Priority-1 loop())
+// Shared Screenshot Helper & Generalized Observability / Command Router
 // =========================================================================
-static void list_storage_dir(fs::FS *fs, const char *path)
+static bool run_screenshot_capture(char *path_out, size_t path_sz, uint32_t *bytes_out, uint32_t *ms_out)
 {
-    if (fs == NULL || path == NULL) return;
-    File dir = fs->open(path);
-    if (!dir || !dir.isDirectory()) {
-        if (dir) dir.close();
-        dpm_log_printf("[LS] %s (missing)\n", path);
-        return;
-    }
-    dpm_log_printf("[LS] %s:\n", path);
-    int count = 0;
-    File f = dir.openNextFile();
-    while (f) {
-        dpm_log_printf("  %s%s (%lu B)\n",
-                       f.name(), f.isDirectory() ? "/" : "",
-                       (unsigned long)f.size());
-        f.close();
-        count++;
-        f = dir.openNextFile();
-    }
-    if (count == 0) {
-        dpm_log_printf("  (empty)\n");
-    }
-    dir.close();
-}
+    fic_device_life_note_phase("SHOT");
+    dpm_beep(DPM_BEEP_CLICK);  // Confirm long-press / SHOT start immediately
 
-static void handle_cli_line(const char *cmd)
-{
-    if (strcasecmp(cmd, "HELP") == 0) {
-        dpm_log_printf("[CLI] Commands: STATUS | SCAN | ZERO | RST | SHOT | TILE <0..6> | LOG | SNAP | WIFI | SETTIME YYYY-MM-DD HH:MM:SS | LS | TOUCH | TOUCH DBG | PCLK <MHz> | RGBRST | FBCHK <y0> <y1>\n");
-    } else if (strcasecmp(cmd, "STATUS") == 0) {
-        DpmSnapshot_t s;
-        dpm_get_snapshot(&s);
-        dpm_log_printf("[STATUS] FW=%s FIC=v%s up=%lus vsync=%lu I2C0_err=%lu\n",
-                       DPM_FIRMWARE_VERSION, FIC_CORE_VERSION_STR,
-                       (unsigned long)(millis() / 1000U),
-                       (unsigned long)display_28b_get_vsync_count(),
-                       (unsigned long)s.i2c0_errors);
-        dpm_log_printf("[STATUS] TCA=%d RTC=%d(valid=%d) TP=%d IMU=%d SDP=%d VEML=%d AS7341=%d\n",
-                       s.tca9554_online, s.rtc_online, s.rtc_time_valid, s.gt911_online,
-                       s.imu.online, s.pressure.online, s.veml.online, s.as7341.online);
-        dpm_log_printf("[STATUS] DP=%.3f Pa (%.4f inH2O) T=%.2f C | LUX=%.2f | BAT=%.3f V (%u%%)\n",
-                       (double)s.pressure.tared_pa, (double)(s.pressure.tared_pa / DPM_PA_PER_INH2O),
-                       (double)s.pressure.temp_c, (double)s.veml.lux,
-                       (double)s.battery.voltage_v, (unsigned)s.battery.pct);
-        dpm_log_printf("[MEM] Internal DRAM0 free=%lu B (largest=%lu B) | PSRAM free=%lu B\n",
-                       (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                       (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-                       (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-        dpm_log_printf("[STACK] HWM (B): loop=%lu lvgl=%lu uifeed=%lu sens=%lu\n",
-                       (unsigned long)uxTaskGetStackHighWaterMark(NULL),
-                       (unsigned long)display_28b_get_lvgl_stack_hwm(),
-                       s_uifeed_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_uifeed_task_h) : 0UL,
-                       s_sensor_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_sensor_task_h) : 0UL);
-        uint32_t r_vs = 0U, r_bb = 0U, r_heals = 0U;
-        int32_t r_dt = 0, r_base = 0;
-        display_28b_get_rgb_diag(&r_vs, &r_bb, &r_dt, &r_base, &r_heals);
-        dpm_log_printf("[RGB] vsync=%lu bb_fin=%lu dt=%ld us (base=%ld us) heals=%lu\n",
-                       (unsigned long)r_vs, (unsigned long)r_bb,
-                       (long)r_dt, (long)r_base, (unsigned long)r_heals);
-    } else if (strcasecmp(cmd, "SCAN") == 0) {
-        dpm_request_i2c_rescan();
-    } else if (strcasecmp(cmd, "ZERO") == 0) {
-        dpm_request_zero_tare();
-    } else if (strcasecmp(cmd, "RST") == 0) {
-        dpm_request_stats_reset();
-    } else if (strcasecmp(cmd, "SHOT") == 0) {
-        dpm_request_screenshot();
-    } else if (strcasecmp(cmd, "LOG") == 0) {
-        dpm_request_toggle_log();
-    } else if (strcasecmp(cmd, "SNAP") == 0) {
-        dpm_request_snapshot_point();
-    } else if (strcasecmp(cmd, "WIFI") == 0) {
-        dpm_request_wifi_toggle();
-    } else if (strncasecmp(cmd, "SETTIME ", 8) == 0) {
-        unsigned y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
-        if (sscanf(cmd + 8, "%u-%u-%u %u:%u:%u", &y, &mo, &d, &h, &mi, &s) == 6 &&
-            y >= 2025U && y <= 2049U && mo >= 1U && mo <= 12U && d >= 1U && d <= 31U &&
-            h <= 23U && mi <= 59U && s <= 59U) {
-            dpm_request_set_rtc_local((uint16_t)y, (uint8_t)mo, (uint8_t)d,
-                                      (uint8_t)h, (uint8_t)mi, (uint8_t)s);
-            dpm_log_printf("[CLI] Queued RTC local set: %04u-%02u-%02u %02u:%02u:%02u\n",
-                           y, mo, d, h, mi, s);
-        } else {
-            dpm_log_printf("[CLI ERR] Usage: SETTIME YYYY-MM-DD HH:MM:SS (year 2025..2049)\n");
-        }
-    } else if (strcasecmp(cmd, "LS") == 0) {
-        fs::FS *fs = dpm_storage_get_primary_fs();
-        if (fs == NULL) {
-            dpm_log_printf("[LS ERR] No filesystem mounted\n");
-        } else if (g_dpm_fs_mux && xSemaphoreTake(g_dpm_fs_mux, pdMS_TO_TICKS(1000)) == pdTRUE) {
-            list_storage_dir(fs, "/");
-            list_storage_dir(fs, DPM_LOGS_DIR);
-            list_storage_dir(fs, DPM_SHOTS_DIR);
-            xSemaphoreGive(g_dpm_fs_mux);
-        } else {
-            dpm_log_printf("[LS ERR] FS mutex busy\n");
-        }
-    } else if (strcasecmp(cmd, "TOUCH") == 0) {
-        display_28b_log_touch_diag();
-    } else if (strcasecmp(cmd, "TOUCH DBG") == 0) {
-        static bool s_cli_touch_dbg = false;
-        s_cli_touch_dbg = !s_cli_touch_dbg;
-        display_28b_set_touch_debug(s_cli_touch_dbg);
-    } else if (strncasecmp(cmd, "PCLK ", 5) == 0) {
-        int mhz = atoi(cmd + 5);
-        display_28b_set_pclk((uint32_t)mhz * 1000000U);
-    } else if (strcasecmp(cmd, "RGBRST") == 0) {
+    const bool on_ffat = !dpm_storage_is_sd_mounted();
+    if (on_ffat) {
+        // Blank backlight cleanly during multi-second FFat SPI Flash write so user
+        // never sees temporary PSRAM-cache scanline glitches, then resync GDMA before wake.
+        vTaskDelay(pdMS_TO_TICKS(30));
+        dpm_set_backlight_pwm(0U);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    char local_path[96] = {0};
+    const uint32_t t0 = millis();
+    bool ok = dpm_storage_save_screenshot(local_path, sizeof(local_path));
+    const uint32_t dt = millis() - t0;
+
+    if (on_ffat) {
         display_28b_restart_rgb();
-        dpm_log_printf("[LCD] RGB GDMA restart queued\n");
-    } else if (strncasecmp(cmd, "FBCHK ", 6) == 0) {
-        unsigned y0 = 0U, y1 = 0U;
-        if (sscanf(cmd + 6, "%u %u", &y0, &y1) == 2) {
-            display_28b_fb_check_rows((uint16_t)y0, (uint16_t)y1);
-        } else {
-            dpm_log_printf("[CLI ERR] Usage: FBCHK <y0> <y1>\n");
-        }
-    } else if (strncasecmp(cmd, "TILE ", 5) == 0) {
-        int idx = atoi(cmd + 5);
-        if (idx >= 0 && idx < 7 && display_28b_lvgl_lock(100)) {
-            dpm_ui_select_tile((uint8_t)idx, false);
-            display_28b_lvgl_unlock();
-            dpm_log_printf("[CLI] Switched to tile %d\n", idx);
-        }
+        vTaskDelay(pdMS_TO_TICKS(70));
+        dpm_set_backlight_pwm(s_screen_dimmed ? 10U : g_dpm_settings.brightness);
     }
+
+    if (path_out && path_sz > 0U) {
+        snprintf(path_out, path_sz, "%s", local_path);
+    }
+    if (bytes_out) {
+        *bytes_out = ok ? ((uint32_t)DPM_LCD_H_RES * (uint32_t)DPM_LCD_V_RES * 3U + 54U) : 0UL;
+    }
+    if (ms_out) {
+        *ms_out = dt;
+    }
+
+    if (ok) {
+        dpm_beep(DPM_BEEP_SHOT_OK);
+        dpm_post_toast("Screenshot saved (BMP)", 2200U);
+        FIC_LOG_EVT(FIC_CAT_DISP, "shot=OK;path=%s;ms=%lu", local_path, (unsigned long)dt);
+    } else {
+        dpm_beep(DPM_BEEP_SHOT_ERR);
+        dpm_post_toast("Screenshot failed!", 2200U);
+        FIC_LOG_FLT(FIC_LVL_WARN, FIC_CAT_DISP, "shot=FAIL");
+    }
+    fic_device_life_note_phase("RUN");
+    return ok;
 }
 
-static void poll_serial_cli(void)
+static size_t dpm_health_ext_json(char *out, size_t out_sz)
 {
-    while (Serial.available() > 0) {
-        int c = Serial.read();
-        if (c == '\r' || c == '\n') {
-            if (s_cli_len > 0U) {
-                s_cli_buf[s_cli_len] = '\0';
-                handle_cli_line(s_cli_buf);
-                s_cli_len = 0U;
-            }
-        } else if (c >= 32 && c < 127 && s_cli_len + 1U < sizeof(s_cli_buf)) {
-            s_cli_buf[s_cli_len++] = (char)c;
-        }
+    DpmSnapshot_t s;
+    dpm_get_snapshot(&s);
+    uint32_t r_vs = 0U, r_bb = 0U, r_heals = 0U;
+    int32_t r_dt = 0, r_base = 0;
+    display_28b_get_rgb_diag(&r_vs, &r_bb, &r_dt, &r_base, &r_heals);
+    int n = snprintf(
+        out, out_sz,
+        "{\"dp_pa\":%.3f,\"t_c\":%.2f,\"lux\":%.2f,\"bat_v\":%.3f,\"bat_pct\":%u,"
+        "\"sdp\":%d,\"veml\":%d,\"as7341\":%d,\"imu\":%d,\"rtc\":%d,\"rtc_ok\":%d,"
+        "\"tp\":%d,\"sd\":%d,\"sd_free_mb\":%llu,\"wifi\":%d,\"ap\":%d,\"rem\":%d,"
+        "\"vsync\":%lu,\"bb_fin\":%lu,\"dt_us\":%ld,\"base_us\":%ld,\"heals\":%lu}",
+        (double)s.pressure.tared_pa, (double)s.pressure.temp_c, (double)s.veml.lux,
+        (double)s.battery.voltage_v, (unsigned)s.battery.pct,
+        s.pressure.online ? 1 : 0, s.veml.online ? 1 : 0, s.as7341.online ? 1 : 0,
+        s.imu.online ? 1 : 0, s.rtc_online ? 1 : 0, s.rtc_time_valid ? 1 : 0,
+        s.gt911_online ? 1 : 0, s.sd_mounted ? 1 : 0, (unsigned long long)s.sd_free_mb,
+        s.wifi_active ? 1 : 0, s.wifi_softap ? 1 : 0, fic_web_portal_is_remote_cmd_armed() ? 1 : 0,
+        (unsigned long)r_vs, (unsigned long)r_bb, (long)r_dt, (long)r_base, (unsigned long)r_heals);
+    return (n > 0) ? (((size_t)n < out_sz) ? (size_t)n : (out_sz - 1U)) : 0U;
+}
+
+static size_t dpm_tasks_hwm_cb(char *out, size_t out_sz)
+{
+    int n = snprintf(out, out_sz, "loop=%lu lvgl=%lu uifeed=%lu sens=%lu",
+                     (unsigned long)uxTaskGetStackHighWaterMark(NULL),
+                     (unsigned long)display_28b_get_lvgl_stack_hwm(),
+                     s_uifeed_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_uifeed_task_h) : 0UL,
+                     s_sensor_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_sensor_task_h) : 0UL);
+    return (n > 0) ? (((size_t)n < out_sz) ? (size_t)n : (out_sz - 1U)) : 0U;
+}
+
+static bool dpm_select_tile_cb(int tile_idx, const char *tile_name)
+{
+    (void)tile_name;
+    if (tile_idx < 0 || tile_idx >= 7) return false;
+    if (!display_28b_lvgl_lock(100)) return false;
+    dpm_ui_select_tile((uint8_t)tile_idx, false);
+    display_28b_lvgl_unlock();
+    return true;
+}
+
+static int dpm_get_active_tile_cb(void)
+{
+    return (int)dpm_ui_get_active_tile();
+}
+
+static size_t dpm_list_dir_cb(const char *dir_path, char *out, size_t out_sz)
+{
+    fs::FS *fs = dpm_storage_get_primary_fs();
+    if (fs == NULL) return (size_t)snprintf(out, out_sz, "No filesystem mounted");
+    if (!g_dpm_fs_mux || xSemaphoreTake(g_dpm_fs_mux, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return (size_t)snprintf(out, out_sz, "FS mutex busy");
     }
+    const char *dirs[3] = { dir_path ? dir_path : "/", DPM_LOGS_DIR, DPM_SHOTS_DIR };
+    size_t n_dirs = (dir_path && strcmp(dir_path, "/") != 0) ? 1U : 3U;
+    size_t w = 0U;
+    for (size_t i = 0U; i < n_dirs && (w + 32U) < out_sz; i++) {
+        File d = fs->open(dirs[i]);
+        if (!d || !d.isDirectory()) {
+            if (d) d.close();
+            w += (size_t)snprintf(out + w, out_sz - w, "[LS] %s (missing)\n", dirs[i]);
+            continue;
+        }
+        w += (size_t)snprintf(out + w, out_sz - w, "[LS] %s:\n", dirs[i]);
+        File f = d.openNextFile();
+        while (f && (w + 64U) < out_sz) {
+            w += (size_t)snprintf(out + w, out_sz - w, "  %s%s (%lu B)\n",
+                                  f.name(), f.isDirectory() ? "/" : "", (unsigned long)f.size());
+            f.close();
+            f = d.openNextFile();
+        }
+        if (f) f.close();
+        d.close();
+    }
+    xSemaphoreGive(g_dpm_fs_mux);
+    return w;
+}
+
+static void dpm_on_remote_cmd_rx(const char *src)
+{
+    (void)src;
+    s_remote_cmd_rx_ms = millis();
+}
+
+static bool ext_cmd_status(const char *args, char *out, size_t out_sz)
+{
+    (void)args;
+    DpmSnapshot_t s;
+    dpm_get_snapshot(&s);
+    uint32_t r_vs = 0U, r_bb = 0U, r_heals = 0U;
+    int32_t r_dt = 0, r_base = 0;
+    display_28b_get_rgb_diag(&r_vs, &r_bb, &r_dt, &r_base, &r_heals);
+    snprintf(
+        out, out_sz,
+        "[STATUS] FW=%s FIC=v%s up=%lus vsync=%lu I2C0_err=%lu\n"
+        "[STATUS] TCA=%d RTC=%d(valid=%d) TP=%d IMU=%d SDP=%d VEML=%d AS7341=%d\n"
+        "[STATUS] DP=%.3f Pa (%.4f inH2O) T=%.2f C | LUX=%.2f | BAT=%.3f V (%u%%)\n"
+        "[MEM] Internal DRAM0 free=%lu B (largest=%lu B) | PSRAM free=%lu B\n"
+        "[STACK] HWM (B): loop=%lu lvgl=%lu uifeed=%lu sens=%lu\n"
+        "[RGB] vsync=%lu bb_fin=%lu dt=%ld us (base=%ld us) heals=%lu",
+        DPM_FIRMWARE_VERSION, FIC_CORE_VERSION_STR, (unsigned long)(millis() / 1000U),
+        (unsigned long)r_vs, (unsigned long)s.i2c0_errors,
+        s.tca9554_online, s.rtc_online, s.rtc_time_valid, s.gt911_online,
+        s.imu.online, s.pressure.online, s.veml.online, s.as7341.online,
+        (double)s.pressure.tared_pa, (double)(s.pressure.tared_pa / DPM_PA_PER_INH2O),
+        (double)s.pressure.temp_c, (double)s.veml.lux,
+        (double)s.battery.voltage_v, (unsigned)s.battery.pct,
+        (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned long)uxTaskGetStackHighWaterMark(NULL),
+        (unsigned long)display_28b_get_lvgl_stack_hwm(),
+        s_uifeed_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_uifeed_task_h) : 0UL,
+        s_sensor_task_h ? (unsigned long)uxTaskGetStackHighWaterMark(s_sensor_task_h) : 0UL,
+        (unsigned long)r_vs, (unsigned long)r_bb, (long)r_dt, (long)r_base, (unsigned long)r_heals);
+    return true;
+}
+
+static bool ext_cmd_scan(const char *a, char *out, size_t sz) { (void)a; dpm_request_i2c_rescan(); snprintf(out, sz, "I2C rescan queued"); return true; }
+static bool ext_cmd_zero(const char *a, char *out, size_t sz) { (void)a; dpm_request_zero_tare(); snprintf(out, sz, "Zero tare queued"); return true; }
+static bool ext_cmd_rst(const char *a, char *out, size_t sz)  { (void)a; dpm_request_stats_reset(); snprintf(out, sz, "Stats reset queued"); return true; }
+static bool ext_cmd_log(const char *a, char *out, size_t sz)  { (void)a; dpm_request_toggle_log(); snprintf(out, sz, "CSV log toggle queued"); return true; }
+static bool ext_cmd_snap(const char *a, char *out, size_t sz) { (void)a; dpm_request_snapshot_point(); snprintf(out, sz, "Snapshot queued"); return true; }
+static bool ext_cmd_wifi(const char *a, char *out, size_t sz) { (void)a; dpm_request_wifi_toggle(); snprintf(out, sz, "Wi-Fi portal toggle queued"); return true; }
+
+static bool ext_cmd_settime(const char *args, char *out, size_t out_sz)
+{
+    unsigned y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+    if (args && sscanf(args, "%u-%u-%u %u:%u:%u", &y, &mo, &d, &h, &mi, &s) == 6 &&
+        y >= 2025U && y <= 2049U && mo >= 1U && mo <= 12U && d >= 1U && d <= 31U &&
+        h <= 23U && mi <= 59U && s <= 59U) {
+        dpm_request_set_rtc_local((uint16_t)y, (uint8_t)mo, (uint8_t)d,
+                                  (uint8_t)h, (uint8_t)mi, (uint8_t)s);
+        snprintf(out, out_sz, "RTC local set queued: %04u-%02u-%02u %02u:%02u:%02u", y, mo, d, h, mi, s);
+        return true;
+    }
+    snprintf(out, out_sz, "Usage: SETTIME YYYY-MM-DD HH:MM:SS (2025..2049)");
+    return false;
+}
+
+static bool ext_cmd_touch(const char *args, char *out, size_t out_sz)
+{
+    if (args && strcasecmp(args, "DBG") == 0) {
+        s_touch_dbg_active = !s_touch_dbg_active;
+        display_28b_set_touch_debug(s_touch_dbg_active);
+        snprintf(out, out_sz, "touch_dbg=%s", s_touch_dbg_active ? "ON" : "OFF");
+        return true;
+    }
+    display_28b_log_touch_diag();
+    snprintf(out, out_sz, "GT911 diagnostics logged");
+    return true;
+}
+
+static bool ext_cmd_pclk(const char *args, char *out, size_t out_sz)
+{
+    int mhz = args ? atoi(args) : 0;
+    if (mhz < 8 || mhz > 25) {
+        snprintf(out, out_sz, "Usage: PCLK <8..25>");
+        return false;
+    }
+    display_28b_set_pclk((uint32_t)mhz * 1000000U);
+    snprintf(out, out_sz, "pclk_mhz=%d", mhz);
+    return true;
+}
+
+static bool ext_cmd_rgbrst(const char *a, char *out, size_t sz)
+{
+    (void)a;
+    display_28b_restart_rgb();
+    snprintf(out, sz, "RGB GDMA restart queued");
+    return true;
+}
+
+static bool ext_cmd_fbchk(const char *args, char *out, size_t out_sz)
+{
+    unsigned y0 = 0U, y1 = 0U;
+    if (args && sscanf(args, "%u %u", &y0, &y1) == 2) {
+        display_28b_fb_check_rows((uint16_t)y0, (uint16_t)y1);
+        snprintf(out, out_sz, "FBCHK y=%u..%u logged", y0, y1);
+        return true;
+    }
+    snprintf(out, out_sz, "Usage: FBCHK <y0> <y1>");
+    return false;
+}
+
+static bool ext_cmd_tile(const char *args, char *out, size_t out_sz)
+{
+    int idx = args ? atoi(args) : -1;
+    if (dpm_select_tile_cb(idx, args)) {
+        snprintf(out, out_sz, "tile=%d", idx);
+        return true;
+    }
+    snprintf(out, out_sz, "Usage: TILE <0..6>");
+    return false;
+}
+
+static const FicCmdDef_t kDpmExtCmds[] = {
+    { "STATUS",  "STATUS", ext_cmd_status },
+    { "SCAN",    "SCAN", ext_cmd_scan },
+    { "ZERO",    "ZERO", ext_cmd_zero },
+    { "RST",     "RST", ext_cmd_rst },
+    { "LOG",     "LOG", ext_cmd_log },
+    { "SNAP",    "SNAP", ext_cmd_snap },
+    { "WIFI",    "WIFI", ext_cmd_wifi },
+    { "SETTIME", "SETTIME YYYY-MM-DD HH:MM:SS", ext_cmd_settime },
+    { "TOUCH",   "TOUCH [DBG]", ext_cmd_touch },
+    { "PCLK",    "PCLK <8..25>", ext_cmd_pclk },
+    { "RGBRST",  "RGBRST", ext_cmd_rgbrst },
+    { "FBCHK",   "FBCHK <y0> <y1>", ext_cmd_fbchk },
+    { "TILE",    "TILE <0..6>", ext_cmd_tile },
+};
+
+static bool ui_act_next(const char *a, char *out, size_t sz)
+{
+    (void)a;
+    uint8_t n = (uint8_t)((dpm_ui_get_active_tile() + 1U) % 7U);
+    bool ok = dpm_select_tile_cb((int)n, NULL);
+    snprintf(out, sz, "tile=%u", (unsigned)n);
+    return ok;
+}
+static bool ui_act_prev(const char *a, char *out, size_t sz)
+{
+    (void)a;
+    uint8_t n = (uint8_t)((dpm_ui_get_active_tile() + 6U) % 7U);
+    bool ok = dpm_select_tile_cb((int)n, NULL);
+    snprintf(out, sz, "tile=%u", (unsigned)n);
+    return ok;
+}
+static bool ui_act_preset(const char *a, char *out, size_t sz)
+{
+    uint8_t idx = (a && a[0] >= '0' && a[0] <= '4')
+                      ? (uint8_t)(a[0] - '0')
+                      : (uint8_t)((g_dpm_settings.preset + 1U) % DPM_PRESET_COUNT);
+    dpm_request_apply_preset(idx);
+    snprintf(out, sz, "preset=%u (%s)", (unsigned)idx, dpm_math_get_preset(idx)->short_name);
+    return true;
+}
+static bool ui_act_zero(const char *a, char *out, size_t sz)     { (void)a; dpm_request_zero_tare(); snprintf(out, sz, "zero queued"); return true; }
+static bool ui_act_clr_zero(const char *a, char *out, size_t sz) { (void)a; dpm_request_clear_tare(); snprintf(out, sz, "clear zero queued"); return true; }
+static bool ui_act_hold(const char *a, char *out, size_t sz)     { (void)a; dpm_request_toggle_hold(); snprintf(out, sz, "hold=%d", s_hold_active ? 1 : 0); return true; }
+static bool ui_act_rec(const char *a, char *out, size_t sz)      { (void)a; dpm_request_toggle_log(); snprintf(out, sz, "rec toggle queued"); return true; }
+static bool ui_act_snap(const char *a, char *out, size_t sz)     { (void)a; dpm_request_snapshot_point(); snprintf(out, sz, "snapshot queued"); return true; }
+static bool ui_act_wifi(const char *a, char *out, size_t sz)     { (void)a; dpm_request_wifi_toggle(); snprintf(out, sz, "wifi toggle queued"); return true; }
+static bool ui_act_rst(const char *a, char *out, size_t sz)      { (void)a; dpm_request_stats_reset(); snprintf(out, sz, "stats reset queued"); return true; }
+static bool ui_act_scan(const char *a, char *out, size_t sz)     { (void)a; dpm_request_i2c_rescan(); snprintf(out, sz, "i2c scan queued"); return true; }
+static bool ui_act_shot(const char *a, char *out, size_t sz)
+{
+    (void)a;
+    char p[96] = {0};
+    uint32_t bytes = 0U, ms = 0U;
+    bool ok = run_screenshot_capture(p, sizeof(p), &bytes, &ms);
+    snprintf(out, sz, ok ? "shot=%s bytes=%lu ms=%lu" : "shot failed", p, (unsigned long)bytes, (unsigned long)ms);
+    return ok;
+}
+
+static const FicUiActionDef_t kDpmUiActions[] = {
+    { "ZERO",     "Zero differential pressure tare", ui_act_zero },
+    { "CLR_ZERO", "Clear pressure zero tare",        ui_act_clr_zero },
+    { "HOLD",     "Toggle pressure display hold",    ui_act_hold },
+    { "REC",      "Toggle CSV recording",            ui_act_rec },
+    { "SNAP",     "Append labeled snapshot CSV row", ui_act_snap },
+    { "NEXT",     "Next screen tile",                ui_act_next },
+    { "PREV",     "Previous screen tile",            ui_act_prev },
+    { "PRESET",   "Apply or cycle application preset", ui_act_preset },
+    { "SHOT",     "Capture 24-bit BMP screenshot",   ui_act_shot },
+    { "WIFI",     "Toggle Wi-Fi Web Portal",         ui_act_wifi },
+    { "RST",      "Reset Welford pressure statistics", ui_act_rst },
+    { "SCAN",     "Rescan external I2C0 sensors",    ui_act_scan },
+};
+
+static void register_dpm_diag_router(void)
+{
+    FicCmdHooks_t h = {};
+    h.app_id                 = DPM_APP_ID;
+    h.fw_ver                 = DPM_FW_SEMVER;
+    h.get_health_ext_json_cb = dpm_health_ext_json;
+    h.get_tasks_hwm_cb       = dpm_tasks_hwm_cb;
+    h.select_tile_cb         = dpm_select_tile_cb;
+    h.get_active_tile_cb     = dpm_get_active_tile_cb;
+    h.request_shot_cb        = run_screenshot_capture;
+    h.list_dir_cb            = dpm_list_dir_cb;
+    h.on_remote_cmd_rx_cb    = dpm_on_remote_cmd_rx;
+    fic_cmd_init(&h);
+    fic_cmd_register_ext(kDpmExtCmds, sizeof(kDpmExtCmds) / sizeof(kDpmExtCmds[0]));
+    fic_ui_sim_register_actions(kDpmUiActions, sizeof(kDpmUiActions) / sizeof(kDpmUiActions[0]));
 }
 
 // =========================================================================
@@ -1006,16 +1223,15 @@ void setup()
     Serial.begin(115200);
     delay(400);
 
+    fic_device_life_init(DPM_APP_ID, DPM_FW_SEMVER);
     dpm_storage_init_early_log();
-    dpm_log_printf("\n============================================================\n");
-    dpm_log_printf("  %s %s (FIC v%s)\n", DPM_APP_NAME, DPM_FIRMWARE_VERSION, FIC_CORE_VERSION_STR);
-    dpm_log_printf("  Board: %s\n", s_board_cfg.name);
-    dpm_log_printf("  Flash: %lu MB | PSRAM: %lu KB\n",
-                   (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)),
-                   (unsigned long)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024UL));
-    esp_reset_reason_t rst_r = esp_reset_reason();
-    dpm_log_printf("  Reset reason: %d (%s)\n", (int)rst_r, reset_reason_str(rst_r));
-    dpm_log_printf("============================================================\n");
+    fic_device_life_emit_boot_records();
+    fic_stat_agg_reset(&s_agg_p_60s);
+
+    FIC_LOG_EVT(FIC_CAT_SYS, "board=%s;flash_mb=%lu;psram_kb=%lu",
+                s_board_cfg.name,
+                (unsigned long)(ESP.getFlashChipSize() / (1024UL * 1024UL)),
+                (unsigned long)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024UL));
 
     s_snap_mux = xSemaphoreCreateMutex();
     memset(&s_snap, 0, sizeof(s_snap));
@@ -1034,7 +1250,7 @@ void setup()
     // 1. Initialize shared I2C0 bus (18-clock open-drain bus clear + ESP-IDF i2c_master)
     fic_i2c_set_log_callback(dpm_log_printf);
     if (!fic_i2c_init_from_board(&s_board_cfg)) {
-        dpm_log_printf("[BOOT ERR] fic_i2c_init_from_board() failed!\n");
+        FIC_LOG_FLT(FIC_LVL_ERR, FIC_CAT_I2C, "ev=I2C0_INIT_FAIL");
     }
 
     // 2. Initialize TCA9554PWR (0x20) with IMU_INT1/IMU_INT2/RTC_INT strictly as INPUTS!
@@ -1051,11 +1267,13 @@ void setup()
                        (unsigned long)s_board_cfg.display.exio_input_mask,
                        (unsigned long)s_board_cfg.display.exio_output_mask);
     } else {
-        dpm_log_printf("[IO ERR] TCA9554PWR init failed at 0x20\n");
+        FIC_LOG_FLT(FIC_LVL_ERR, FIC_CAT_I2C, "ev=TCA9554_FAIL;addr=0x20");
     }
 
     // 3. ST7701S 3-wire SPI init -> releases SPI2_HOST -> RGB panel -> GT911 touch
     //    MUST execute BEFORE SD_MMC.begin() because GPIO 1 & 2 are shared!
+    //    Defer NVS commits while RGB GDMA is scanning to avoid SPI Flash stalls.
+    fic_device_life_set_defer_nvs(true);
     DpmDisplay28bCfg_t dcfg;
     memset(&dcfg, 0, sizeof(dcfg));
     dcfg.io_expander = s_io_expander;
@@ -1070,19 +1288,20 @@ void setup()
 
     // 5. Load atomic JSON settings (SD_MMC preferred, FFat fallback)
     dpm_settings_load();
+    fic_log_ctrl_set_tz(dpm_settings_get_effective_utc_offset_min(), g_dpm_settings.timezone_label);
     display_28b_restart_rgb();
 
     // 6. Initialize onboard sensors (PCF85063 w/ OS flag check, QMI8658C, GPIO 4 ADC)
     dpm_sensors_log_i2c0_scan();
     dpm_sensors_init();
+    if (dpm_sensors_rtc_is_valid()) {
+        fic_log_ctrl_note_clock_sync("RTC");
+        fic_device_life_note_utc_valid((uint32_t)time(NULL));
+    }
 
-    // Start diagnostic serial SD file logger only when MicroSD is mounted (prevents FFat SPI flash stalls on RGB LCD)
-    if (g_dpm_settings.serial_log_enabled) {
-        if (dpm_storage_is_sd_mounted()) {
-            dpm_storage_start_serial_log();
-        } else {
-            dpm_log_printf("[STORAGE] Serial file log skipped on FFat (insert SD card for continuous serial log)\n");
-        }
+    // Activate unified L1 SD session & lifecycle logging whenever MicroSD is mounted
+    if (dpm_storage_is_sd_mounted()) {
+        (void)fic_log_ctrl_activate_sd(DPM_LOGS_DIR);
     }
 
     // 7. Probe external pluggable I2C0 sensors (all non-fatal!)
@@ -1093,8 +1312,19 @@ void setup()
         as7341_set_led(g_dpm_settings.as7341_led_enabled, 10U);
     }
 
-    // 8. Configure Wi-Fi STA/SoftAP file portal (stays OFF until user taps START PORTAL)
+    uint32_t hw_mask = 0U;
+    if (s_tca_online)                    hw_mask |= (1UL << 0);
+    if (dpm_sensors_rtc_is_online())     hw_mask |= (1UL << 1);
+    if (display_28b_is_touch_online())   hw_mask |= (1UL << 2);
+    if (dpm_sensors_imu_is_online())     hw_mask |= (1UL << 3);
+    if (sdp810_is_online())              hw_mask |= (1UL << 4);
+    if (veml7700_is_online())            hw_mask |= (1UL << 5);
+    if (as7341_is_online())              hw_mask |= (1UL << 6);
+    fic_device_life_note_i2c_mask(hw_mask);
+
+    // 8. Configure Wi-Fi STA/SoftAP file portal + diagnostic command router
     configure_web_portal();
+    register_dpm_diag_router();
 
     // 9. Start Priority-4 non-blocking EXIO8 buzzer task
     dpm_audio_init(s_io_expander);
@@ -1207,33 +1437,7 @@ void loop()
     // 5. Service lock-free 24-bit BMP screenshot (480x640 = 921,654 B)
     if (s_req_screenshot) {
         s_req_screenshot = false;
-        dpm_beep(DPM_BEEP_CLICK);  // Confirm long-press / SHOT start immediately
-
-        const bool on_ffat = !dpm_storage_is_sd_mounted();
-        if (on_ffat) {
-            // Blank backlight cleanly during multi-second FFat SPI Flash write so user
-            // never sees temporary PSRAM-cache scanline glitches, then resync GDMA before wake.
-            vTaskDelay(pdMS_TO_TICKS(30));
-            dpm_set_backlight_pwm(0U);
-            vTaskDelay(pdMS_TO_TICKS(20));
-        }
-
-        char path[96] = {0};
-        bool ok = dpm_storage_save_screenshot(path, sizeof(path));
-
-        if (on_ffat) {
-            display_28b_restart_rgb();
-            vTaskDelay(pdMS_TO_TICKS(70));
-            dpm_set_backlight_pwm(s_screen_dimmed ? 10U : g_dpm_settings.brightness);
-        }
-
-        if (ok) {
-            dpm_beep(DPM_BEEP_SHOT_OK);
-            dpm_post_toast("Screenshot saved (BMP)", 2200U);
-        } else {
-            dpm_beep(DPM_BEEP_SHOT_ERR);
-            dpm_post_toast("Screenshot failed!", 2200U);
-        }
+        (void)run_screenshot_capture(NULL, 0U, NULL, NULL);
     }
 
     // 6. Service on-demand Wi-Fi File Portal start/stop
@@ -1278,8 +1482,9 @@ void loop()
     dpm_storage_flush_all();
     dpm_settings_poll_debounced_save();
 
-    // 9. USB-CDC serial CLI
-    poll_serial_cli();
+    // 9. USB-CDC serial CLI & command router tick (REBOOT + TTL expiry)
+    fic_cmd_poll_serial(&Serial);
+    fic_cmd_tick();
 
     vTaskDelay(pdMS_TO_TICKS(15));
 }

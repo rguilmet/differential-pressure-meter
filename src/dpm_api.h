@@ -92,7 +92,8 @@ typedef struct {
     bool     buzzer_alarm;
     float    bat_cal_factor;       // default 0.992857
     uint16_t bat_capacity_mah;     // default 3000
-    int16_t  utc_offset_min;       // e.g. -300 = EST
+    int16_t  utc_offset_min;       // Canonical minutesOffsetToUTC, e.g. -300 = EST
+    char     timezone_label[16];   // Canonical timezone_label, e.g. "EST" / "EDT"
     bool     dst_enabled;          // +60 min when true
     uint8_t  log_mode;             // DpmLogMode_t
     uint8_t  log_rate_hz;          // 1, 2, 5, 10, 20, 50
@@ -100,6 +101,8 @@ typedef struct {
     bool     serial_log_enabled;
     uint8_t  active_tag_idx;       // 0..5
     bool     as7341_led_enabled;
+    bool     remote_cmd_enabled;   // Gate Wi-Fi HTTP /api/cmd remote control
+    char     remote_cmd_token[32]; // Optional X-FIC-Token secret
     char     wifi_ssid[64];
     char     wifi_password[64];
     char     ap_ssid[32];
@@ -235,6 +238,8 @@ typedef struct {
     bool              wifi_softap;
     bool              wifi_starting;
     bool              wifi_busy;
+    bool              remote_cmd_armed;
+    uint32_t          remote_cmd_rx_ms;
     char              wifi_ip[24];
     char              wifi_status[48];
     bool              hold_active;

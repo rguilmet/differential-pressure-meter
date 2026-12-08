@@ -22,9 +22,12 @@ bool dpm_settings_save_now(void);
 // Call on Priority-1 loop(): saves after DPM_SETTINGS_DEBOUNCE_MS quiet window
 void dpm_settings_poll_debounced_save(void);
 
-// Portal credential callbacks for fic_web_portal
+// Portal credential & remote-control callbacks for fic_web_portal
 bool dpm_settings_get_wifi_creds(char *ssid_out, size_t ssid_sz, char *pass_out, size_t pass_sz);
 bool dpm_settings_get_ap_creds(char *ssid_out, size_t ssid_sz, char *pass_out, size_t pass_sz);
+bool dpm_settings_is_remote_cmd_enabled(void);
+bool dpm_settings_get_remote_cmd_token(char *token_out, size_t token_sz);
+int16_t dpm_settings_get_effective_utc_offset_min(void);
 
 #ifdef __cplusplus
 }

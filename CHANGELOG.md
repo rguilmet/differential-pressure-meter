@@ -2,6 +2,17 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.2.0] - 2026-12-08
+### Added
+- **Generalized Observability, `FICLOG L1` & Remote-Control Pilot (`Field_Instrument_Core v1.3.0`):**
+  - Migrated early-boot, serial, and MicroSD diagnostic logging onto `fic_log_ctrl` with strict UTC timestamps (`BOOT+...` / `utcOff=UNK` pre-sync -> `HDR BOOT_SYNC` anchor -> ISO-8601 UTC + explicit `minutesOffsetToUTC` field), 10-field `|` -> `;` -> `,` `FICLOG L1` records, `32 KB` PSRAM history ring (`LOGDUMP`), permanent `/logs/lifecycle.log`, `2 MB x 20` SD rotation + `< 64 MB` space guard, and automatic secret redaction (`***`).
+  - Integrated `fic_device_life` (read-only factory ESP32 eFuse MAC `device_id`, wear-leveled `NVS` ledger, zero-Flash `RTC_NOINIT_ATTR` crash breadcrumb during live RGB scanout, automatic firmware-upgrade & `I2C0` hardware-presence genealogy).
+  - Replaced `Differential_Pressure_Meter.ino`'s standalone CLI with `fic_cmd_router` (`HELP`, `PING`, `VER`, `HEALTH` JSON, `LIFE`, `STACK`, `I2C`, `LOGCFG`, `LOGDUMP`, `UI LIST/TILE/ACT/TAP/SWIPE`, `SHOT`, `LS`, `REBOOT` + DPM `STATUS`, `SCAN`, `ZERO`, `RST`, `LOG`, `SNAP`, `WIFI`, `SETTIME`, `TOUCH`, `PCLK`, `RGBRST`, `FBCHK`, `TILE`), `60 s` Welford `FicStatAgg_t` `AGG` KPI summaries, and virtual touch injection into `display_28b.cpp`'s `lvgl_touch_read_cb()`.
+  - Added `settings.json`-gated HTTP remote control (`/api/health` & `/api/cmd`, disabled by default via `"remote_cmd_enabled": false`, optional `"remote_cmd_token"`) paired with a **magenta (`#E040FB`) `REM` status-bar pill** (flashing on incoming commands) and a **`2 px` magenta perimeter border**.
+  - Aligned `settings.json` timezone keys cleanly to canonical `"minutesOffsetToUTC"` + `"timezone_label"` (preserving read compatibility for `"offsetToUTCminutes"` / `"utc_offset_min"`).
+- **UI Polish — Visual Scroll Indicators:**
+  - Attached non-clickable `<` / `>` edge scroll chevrons (`fic_ui_attach_scroll_indicators()`) across all 5 horizontally scrollable button bars (`tile_meter`, `tile_chart`, `tile_stats`, `tile_logging`, `tile_settings`).
+
 ## [v0.1.6] - 2026-12-07
 ### Fixed
 - **Jump-Free `16`-Line Bounce Buffer + Hardware VSYNC Phase-Guard (`user_config.h`, `src/display_28b/display_28b.{h,cpp}`, `Differential_Pressure_Meter.ino`):**

@@ -9,7 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <display/fic_screenshot.h>
-#include <storage/fic_core_log.h>
+#include <diag/fic_device_life.h>
+#include <diag/fic_log_ctrl.h>
 #include <storage/fic_fs_manager.h>
 #include <storage/fic_ring_logger.h>
 
@@ -61,6 +62,17 @@ static uint64_t query_fs_free_kb(fs::FS *fs)
     return 0ULL;
 }
 
+static bool query_sd_free_mb(uint64_t *free_mb_out)
+{
+    if (!s_sd_mounted || !free_mb_out) {
+        return false;
+    }
+    uint64_t tot = SD_MMC.totalBytes();
+    uint64_t used = SD_MMC.usedBytes();
+    *free_mb_out = (tot > used) ? ((tot - used) / (1024ULL * 1024ULL)) : 0ULL;
+    return true;
+}
+
 static void refresh_space_cache_locked(void)
 {
     if (s_sd_mounted) {
@@ -87,18 +99,24 @@ extern "C" void dpm_storage_init_early_log(void)
         g_dpm_fs_mux = xSemaphoreCreateMutex();
     }
     fic_fs_set_mutex(g_dpm_fs_mux);
-    fic_core_log_attach_stream(&Serial);
+    fic_log_ctrl_attach_stream(&Serial);
 
-    FicCoreLogCfg_t cfg;
+    FicLogCtrlCfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.ring_bytes = DPM_CONSOLE_RING_BYTES;
+    cfg.app_id            = DPM_APP_ID;
+    cfg.fw_ver            = DPM_FW_SEMVER;
+    cfg.board_name        = "ws28b";
+    cfg.logs_dir          = DPM_LOGS_DIR;
+    cfg.hist_ring_bytes   = DPM_CONSOLE_RING_BYTES;
+    cfg.sd_ring_bytes     = DPM_CONSOLE_RING_BYTES;
     cfg.flush_interval_ms = 2000U;
-    cfg.dir_path = DPM_LOGS_DIR;
-    cfg.file_prefix = "serial";
-    cfg.timestamp_enabled = true;
-    cfg.capture_esp_log = false;
-    cfg.timestamp_cb = dpm_sensors_format_filename_timestamp;
-    fic_core_log_init(&cfg);
+    cfg.capture_esp_log   = false;
+    cfg.serial_level      = FIC_LVL_INFO;
+    cfg.serial_mask       = FIC_CAT_MASK_ALL;
+    cfg.sd_level          = FIC_LVL_INFO;
+    cfg.sd_mask           = FIC_CAT_MASK_ALL;
+    cfg.sd_free_mb_cb     = query_sd_free_mb;
+    fic_log_ctrl_early_init(&cfg);
 }
 
 extern "C" void dpm_storage_mount(esp_io_expander_handle_t io_expander)
@@ -203,23 +221,27 @@ extern "C" void dpm_storage_mark_ffat_space_dirty(void)
 
 extern "C" bool dpm_storage_start_serial_log(void)
 {
-    if (!s_sd_mounted && !s_ffat_mounted) return false;
-    return fic_core_log_start();
+    if (!s_sd_mounted) return false;
+    return fic_log_ctrl_activate_sd(DPM_LOGS_DIR);
 }
 
 extern "C" void dpm_storage_stop_serial_log(void)
 {
-    fic_core_log_stop();
+    fic_log_ctrl_deactivate_sd();
 }
 
 extern "C" bool dpm_storage_is_serial_log_active(void)
 {
-    return fic_core_log_is_active();
+    FicLogStats_t st;
+    fic_log_ctrl_get_stats(&st);
+    return st.sd_active;
 }
 
 extern "C" uint32_t dpm_storage_get_serial_log_bytes(void)
 {
-    return fic_core_log_get_bytes_logged();
+    FicLogStats_t st;
+    fic_log_ctrl_get_stats(&st);
+    return st.bytes_logged;
 }
 
 extern "C" bool dpm_storage_start_csv_log(DpmLogMode_t mode)
@@ -271,7 +293,12 @@ extern "C" bool dpm_storage_start_csv_log(DpmLogMode_t mode)
 
     s_csv_mode = mode;
     s_csv_samples = 0U;
-    return fic_ring_logger_start(&s_csv_logger);
+    bool ok = fic_ring_logger_start(&s_csv_logger);
+    if (ok) {
+        fic_device_life_note_rec();
+        FIC_LOG_EVT(FIC_CAT_STOR, "csv_log=START;mode=%u", (unsigned)mode);
+    }
+    return ok;
 }
 
 extern "C" void dpm_storage_stop_csv_log(void)
@@ -418,7 +445,7 @@ extern "C" uint32_t dpm_storage_get_snapshot_count(void) { return s_snapshot_cou
 
 extern "C" void dpm_storage_flush_all(void)
 {
-    fic_core_log_flush();
+    fic_log_ctrl_flush();
     if (s_csv_inited && fic_ring_logger_is_active(&s_csv_logger)) {
         fic_ring_logger_flush(&s_csv_logger);
     }
@@ -462,6 +489,9 @@ extern "C" bool dpm_storage_save_screenshot(char *out_path, size_t out_path_sz)
     cfg.rgb565_little_endian = true;
 
     bool ok = fic_screenshot_save_bmp(&cfg, out_path, out_path_sz);
+    if (ok) {
+        fic_device_life_note_shot();
+    }
     if (ok && (!s_sd_mounted || strncmp(out_path, "/ffat", 5) == 0)) {
         s_ffat_space_dirty = true;
         display_28b_restart_rgb();

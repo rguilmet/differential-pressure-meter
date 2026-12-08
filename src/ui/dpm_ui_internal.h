@@ -3,6 +3,7 @@
 
 #include <lvgl.h>
 #include <stdint.h>
+#include <display/fic_ui_widgets.h>
 #include "../dpm_api.h"
 
 // Neutral charcoal dark theme matching RTK_Rover & Magnetic_Field_Scanner

@@ -10,6 +10,8 @@ static lv_obj_t *s_dot_p      = NULL;
 static lv_obj_t *s_dot_l      = NULL;
 static lv_obj_t *s_dot_s      = NULL;
 static lv_obj_t *s_lbl_wifi   = NULL;
+static lv_obj_t *s_rem_pill   = NULL;
+static lv_obj_t *s_lbl_rem    = NULL;
 static lv_obj_t *s_lbl_rec    = NULL;
 static lv_obj_t *s_lbl_bat    = NULL;
 
@@ -82,8 +84,26 @@ void ui_status_bar_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_lbl_wifi, DPM_COL_DIM, 0);
     lv_label_set_text(s_lbl_wifi, "WI");
 
+    // Compact magenta REM pill in Wi-Fi slot when remote HTTP control is armed
+    s_rem_pill = lv_obj_create(bar);
+    lv_obj_set_pos(s_rem_pill, 284, 9);
+    lv_obj_set_size(s_rem_pill, 40, 26);
+    lv_obj_set_style_radius(s_rem_pill, 5, 0);
+    lv_obj_set_style_bg_color(s_rem_pill, lv_color_hex(0x4A1259), 0);
+    lv_obj_set_style_bg_opa(s_rem_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_rem_pill, lv_color_hex(0xE040FB), 0);
+    lv_obj_set_style_border_width(s_rem_pill, 1, 0);
+    lv_obj_set_style_pad_all(s_rem_pill, 0, 0);
+    lv_obj_set_scrollable(s_rem_pill, false);
+    lv_obj_set_hidden(s_rem_pill, true);
+    s_lbl_rem = lv_label_create(s_rem_pill);
+    lv_label_set_text(s_lbl_rem, "REM");
+    lv_obj_set_style_text_font(s_lbl_rem, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(s_lbl_rem, lv_color_hex(0xE040FB), 0);
+    lv_obj_center(s_lbl_rem);
+
     s_lbl_rec = lv_label_create(bar);
-    lv_obj_set_pos(s_lbl_rec, 326, 13);
+    lv_obj_set_pos(s_lbl_rec, 328, 13);
     lv_obj_set_style_text_font(s_lbl_rec, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_lbl_rec, DPM_COL_DIM, 0);
     lv_label_set_text(s_lbl_rec, "REC");
@@ -130,15 +150,26 @@ void ui_status_bar_update(const DpmSnapshot_t *snap)
     update_badge(s_dot_l, snap->veml.online, DPM_COL_AMBER_DARK);
     update_badge(s_dot_s, snap->as7341.online, DPM_COL_PURPLE);
 
-    if (snap->wifi_active) {
-        dpm_ui_set_label_text(s_lbl_wifi, snap->wifi_softap ? "AP" : "WI");
-        dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_ACCENT);
-    } else if (snap->wifi_starting) {
-        dpm_ui_set_label_text(s_lbl_wifi, "W..");
-        dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_AMBER);
+    if (snap->remote_cmd_armed) {
+        const bool flash = (snap->remote_cmd_rx_ms != 0U) && ((snap->uptime_ms - snap->remote_cmd_rx_ms) < 400U);
+        lv_obj_set_hidden(s_lbl_wifi, true);
+        lv_obj_set_hidden(s_rem_pill, false);
+        dpm_ui_set_bg_color(s_rem_pill, flash ? lv_color_hex(0xE040FB) : lv_color_hex(0x4A1259));
+        dpm_ui_set_border_color(s_rem_pill, flash ? DPM_COL_TEXT : lv_color_hex(0xE040FB));
+        dpm_ui_set_text_color(s_lbl_rem, flash ? DPM_COL_TEXT : lv_color_hex(0xF5B7FF));
     } else {
-        dpm_ui_set_label_text(s_lbl_wifi, "WI");
-        dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_DIM);
+        lv_obj_set_hidden(s_rem_pill, true);
+        lv_obj_set_hidden(s_lbl_wifi, false);
+        if (snap->wifi_active) {
+            dpm_ui_set_label_text(s_lbl_wifi, snap->wifi_softap ? "AP" : "WI");
+            dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_ACCENT);
+        } else if (snap->wifi_starting) {
+            dpm_ui_set_label_text(s_lbl_wifi, "W..");
+            dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_AMBER);
+        } else {
+            dpm_ui_set_label_text(s_lbl_wifi, "WI");
+            dpm_ui_set_text_color(s_lbl_wifi, DPM_COL_DIM);
+        }
     }
 
     if (snap->log_active) {
