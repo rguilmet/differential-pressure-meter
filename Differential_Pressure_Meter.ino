@@ -125,14 +125,10 @@ static void init_backlight_cb(void)
 // =========================================================================
 extern "C" int dpm_log_printf(const char *fmt, ...)
 {
-    char buf[320];
     va_list args;
     va_start(args, fmt);
-    int n = vsnprintf(buf, sizeof(buf), fmt, args);
+    int n = fic_log_ctrl_vwrite_raw(fmt, args);
     va_end(args);
-    if (n > 0) {
-        (void)fic_log_ctrl_write_raw_line(buf);
-    }
     return n;
 }
 
@@ -871,6 +867,13 @@ static void ui_feed_task(void *arg)
             display_28b_lvgl_unlock();
         }
 
+        static uint8_t s_last_noted_tile = 0xFFU;
+        const uint8_t cur_tile = dpm_ui_get_active_tile();
+        if (cur_tile != s_last_noted_tile) {
+            s_last_noted_tile = cur_tile;
+            fic_device_life_note_tile(cur_tile);
+        }
+
         vTaskDelay(pdMS_TO_TICKS(100)); // 10 Hz crisp UI update
     }
 }
@@ -1346,6 +1349,7 @@ void setup()
                    (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                    (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                    (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    fic_device_life_note_phase("RUN");
     dpm_log_printf("[BOOT] Ready. Type HELP on USB-CDC serial for CLI commands.\n");
     dpm_beep(DPM_BEEP_BOOT_OK);
 }
@@ -1449,6 +1453,7 @@ void loop()
             fic_web_portal_stop();
             dpm_post_toast("Wi-Fi Portal stopped", 1800U);
         } else if (!fic_web_portal_is_busy()) {
+            fic_device_life_note_phase("WIFI");
             fic_web_portal_start();
             dpm_post_toast("Starting Wi-Fi Portal...", 2000U);
         }
@@ -1459,6 +1464,9 @@ void loop()
     if (cur_wifi_active != s_prev_wifi_active || cur_wifi_starting != s_prev_wifi_starting) {
         s_prev_wifi_active = cur_wifi_active;
         s_prev_wifi_starting = cur_wifi_starting;
+        if (!cur_wifi_active && !cur_wifi_starting) {
+            fic_device_life_note_phase("RUN");
+        }
         display_28b_restart_rgb();
     }
 

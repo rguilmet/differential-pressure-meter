@@ -8,8 +8,8 @@
 // =========================================================================
 // Firmware Identification (SemVer - increment on every iteration)
 // =========================================================================
-#define DPM_FIRMWARE_VERSION         "v0.2.0"
-#define DPM_FW_SEMVER                "0.2.0"
+#define DPM_FIRMWARE_VERSION         "v0.2.1"
+#define DPM_FW_SEMVER                "0.2.1"
 #define DPM_APP_ID                   "DPM"
 #define DPM_APP_NAME                 "Differential Pressure Meter"
 #define DPM_APP_SHORT_NAME           "DPM-28B"

@@ -1,11 +1,11 @@
-# Differential Pressure & Light Meter (`v0.2.0`)
+# Differential Pressure & Light Meter (`v0.2.1`)
 
-![Version](https://img.shields.io/badge/Version-v0.2.0-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.2.1-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
-![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.3.0-10b981.svg)
+![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.3.1-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)
 
-Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.3.0`).
+Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.3.1`).
 
 Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelope / house-to-outside ΔP**, **radon fan draw** (`+/-500 Pa` / `+/-2.007 inH2O`), **Pitot air velocity & CFM**, plus **ambient lux & 11-channel spectral/flicker analysis**.
 

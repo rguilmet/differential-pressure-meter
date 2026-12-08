@@ -2,6 +2,12 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.2.1] - 2026-12-08
+### Fixed
+- **Zero-Stack Wi-Fi Event Logging & Live Phase/Tile Forensics (`Field_Instrument_Core v1.3.1`, `Differential_Pressure_Meter.ino`):**
+  - Updated `dpm_log_printf()` to forward directly to `fic_log_ctrl_vwrite_raw()` (removing the `320 B` stack allocation on top of Core's PSRAM scratch logging refactor), eliminating the `arduino_events` task stack canary panic (`Stack canary watchpoint triggered`) when starting the Wi-Fi portal (`START PORTAL` / `WIFI`).
+  - Wired `fic_device_life_note_phase("RUN" / "WIFI")` and `fic_device_life_note_tile()` updates into `setup()`, `loop()`, and `ui_feed_task()` for accurate crash-breadcrumb attribution.
+
 ## [v0.2.0] - 2026-12-08
 ### Added
 - **Generalized Observability, `FICLOG L1` & Remote-Control Pilot (`Field_Instrument_Core v1.3.0`):**
