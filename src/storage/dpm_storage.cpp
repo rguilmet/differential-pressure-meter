@@ -52,9 +52,8 @@ static const char *kHdrSnapshot =
 static uint64_t query_fs_free_kb(fs::FS *fs)
 {
     if (fs == &SD_MMC && s_sd_mounted) {
-        uint64_t tot = SD_MMC.totalBytes();
-        uint64_t used = SD_MMC.usedBytes();
-        return (tot > used) ? ((tot - used) / 1024ULL) : 0ULL;
+        uint64_t free_b = 0ULL;
+        return fic_fs_get_space_bytes("/sdcard", nullptr, &free_b) ? (free_b / 1024ULL) : 0ULL;
     }
     if (fs == &FFat && s_ffat_mounted) {
         return FFat.freeBytes() / 1024ULL;
@@ -67,19 +66,25 @@ static bool query_sd_free_mb(uint64_t *free_mb_out)
     if (!s_sd_mounted || !free_mb_out) {
         return false;
     }
-    uint64_t tot = SD_MMC.totalBytes();
-    uint64_t used = SD_MMC.usedBytes();
-    *free_mb_out = (tot > used) ? ((tot - used) / (1024ULL * 1024ULL)) : 0ULL;
+    uint64_t free_b = 0ULL;
+    if (!fic_fs_get_space_bytes("/sdcard", nullptr, &free_b)) {
+        return false;
+    }
+    *free_mb_out = free_b / (1024ULL * 1024ULL);
     return true;
 }
 
 static void refresh_space_cache_locked(void)
 {
     if (s_sd_mounted) {
-        uint64_t tot = SD_MMC.totalBytes();
-        uint64_t used = SD_MMC.usedBytes();
-        s_sd_total_mb = tot / (1024ULL * 1024ULL);
-        s_sd_free_mb = (tot > used) ? ((tot - used) / (1024ULL * 1024ULL)) : 0ULL;
+        uint64_t tot = 0ULL, free_b = 0ULL;
+        if (fic_fs_get_space_bytes("/sdcard", &tot, &free_b)) {
+            s_sd_total_mb = tot / (1024ULL * 1024ULL);
+            s_sd_free_mb = free_b / (1024ULL * 1024ULL);
+        } else {
+            s_sd_total_mb = 0ULL;
+            s_sd_free_mb = 0ULL;
+        }
     } else {
         s_sd_total_mb = 0ULL;
         s_sd_free_mb = 0ULL;

@@ -2,6 +2,10 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.2.2] - 2026-12-13
+### Changed
+- **VFS-Mount-Safe SD Free-Space Queries (`Field_Instrument_Core >= v1.3.2`, [`src/storage/dpm_storage.cpp`](src/storage/dpm_storage.cpp)):** Replaced `SD_MMC.totalBytes()` / `SD_MMC.usedBytes()` in `query_fs_free_kb()`, `query_sd_free_mb()`, and `refresh_space_cache_locked()` with `fic_fs_get_space_bytes("/sdcard", ...)`, removing dependence on `SD_MMC` vs. `FFat` mount order (`"0:"`).
+
 ## [v0.2.1] - 2026-12-08
 ### Fixed
 - **Zero-Stack Wi-Fi Event Logging & Live Phase/Tile Forensics (`Field_Instrument_Core v1.3.1`, `Differential_Pressure_Meter.ino`):**
