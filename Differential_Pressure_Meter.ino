@@ -3,7 +3,7 @@
 // Standalone multi-purpose Differential Pressure & Light/Spectral Meter
 // Target: Waveshare ESP32-S3-Touch-LCD-2.8B (ST7701S 480x640 RGB + GT911)
 // External I2C0 Sensors: SDP810-500Pa (0x25), VEML7700 (0x10), AS7341 (0x39)
-// Shared Core: Field_Instrument_Core >= v1.3.0
+// Shared Core: Field_Instrument_Core >= v1.4.0
 // =========================================================================
 
 #include <Arduino.h>
@@ -35,6 +35,8 @@
 #include "src/settings_manager/settings_manager.h"
 #include "src/storage/dpm_storage.h"
 #include "src/ui/dpm_ui.h"
+
+FIC_DEFINE_OTA_TAG(DPM_APP_ID, "ws28b", DPM_FW_SEMVER);
 
 // =========================================================================
 // Shared State & PSRAM History Rings (zero large static DRAM0 arrays!)
@@ -380,6 +382,10 @@ static void configure_web_portal(void)
     wcfg.get_remote_cmd_token_cb = dpm_settings_get_remote_cmd_token;
     wcfg.on_remote_cmd_rx_cb = portal_on_remote_cmd_rx;
     wcfg.log_cb = dpm_log_printf;
+    wcfg.mdns_hostname = "dpm";
+    wcfg.app_id = DPM_APP_ID;
+    wcfg.board_id = "ws28b";
+    wcfg.ota_enabled = true;
     fic_web_portal_configure(&wcfg);
 }
 

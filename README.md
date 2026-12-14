@@ -1,11 +1,11 @@
-# Differential Pressure & Light Meter (`v0.2.2`)
+# Differential Pressure & Light Meter (`v0.3.0`)
 
-![Version](https://img.shields.io/badge/Version-v0.2.2-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.3.0-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
-![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.3.2-10b981.svg)
+![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.4.0-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)
 
-Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.3.2`).
+Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.4.0`).
 
 Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelope / house-to-outside ΔP**, **radon fan draw** (`+/-500 Pa` / `+/-2.007 inH2O`), **Pitot air velocity & CFM**, plus **ambient lux & 11-channel spectral/flicker analysis**.
 
@@ -24,7 +24,7 @@ Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelop
 | **Ambient Lux** *(ext)* | Vishay `VEML7700` (`I2C0`) | `0x10` (async auto-gain/IT + high-lux poly) | `0..~120 klux` / `fc` / `% REL` light meter |
 | **11-Ch Spectral** *(ext)* | ams OSRAM `AS7341` (`I2C0`) | `0x39` (async 2-bank SMUX + FD) | `415..680 nm`, Clear, NIR, approx. CCT, `100/120 Hz` flicker |
 | **Storage** | 1-bit `SD_MMC` + internal `FFat` fallback | `CLK=2`, `CMD=1`, `D0=42`, `D3=EXIO4` | PSRAM-ring CSV streams, snapshots, `921,654 B` BMP shots |
-| **Battery** | `3000 mAh` LiPo + `ETA6098` charger | `GPIO 4` (`200K / 100K` 3.0x ADC) | 9-sample median + EMA OCV `%` & runtime estimate |
+| **Battery** | `3000 mAh` LiPo + `ETA6098` charger | `GPIO 4` (`200K / 100K` 3.0x ADC) | Shared `fic_battery_adc` 9-sample median + EMA OCV `%` & runtime estimate |
 
 > Vendor datasheets and schematic PDFs are archived in the sibling [`Field_Instrument_Reference`](https://github.com/rguilmet/field-instrument-reference) repository.
 
@@ -42,19 +42,19 @@ Consistent neutral charcoal dark theme (`#121417` background, `#181C22` header, 
 | **4/7: Light** | Optical / Spectral | `LUX` (`VEML7700` fc/rel/min/avg/max + trend) & `SPEC` (`AS7341` 10-bar spectrum, CCT est, `100/120 Hz` flicker, sensor LED) |
 | **5/7: Level** | Dual-Axis Bubble Level | `QMI8658C` recessed 15-deg well (`1/2/5/10/15 deg` rings), `36 pt` Pitch/Roll & persistent Tare |
 | **6/7: Log** | Data & Snapshot Logger | `PRESSURE` / `LIGHT` / `COMBINED` CSV modes (`1..50 Hz`), 1-tap labeled `SNAP` (`/logs/snapshots.csv`), preset tags, serial diag log |
-| **7/7: Setup** | Config, RTC, Portal, Diag | Application presets (`STOVE`, `HOUSE`, `RADON`, `PITOT`, `GEN`), units, brightness/dim/buzzer, `PCF85063` RTC/TZ/DST, on-demand `fic_web_portal` Wi-Fi STA/SoftAP, hardware & heap diagnostics, BMP `SCREENSHOT` |
+| **7/7: Setup** | Config, RTC, Portal, Diag | Application presets (`STOVE`, `HOUSE`, `RADON`, `PITOT`, `GEN`), units, brightness/dim/buzzer, `PCF85063` RTC/TZ/DST, on-demand Web Portal v2 (`http://dpm.local/` + Wi-Fi OTA), hardware & heap diagnostics, BMP `SCREENSHOT` |
 
 ---
 
-## Verified Build & Bench Telemetry (`v0.1.2`)
+## Verified Build & Bench Telemetry (`v0.3.0`)
 
-- **Toolchain:** Arduino-ESP32 `3.3.12`, `LVGL 9.6.0`, `ArduinoJson 7.4.3`, `SensorLib 0.5.2`, `Field_Instrument_Core v1.2.12` (`--warnings default` -> **0 warnings, 0 errors**).
+- **Toolchain:** Arduino-ESP32 `3.3.12`, `LVGL 9.6.0`, `ArduinoJson 7.4.3`, `SensorLib 0.5.2`, `Field_Instrument_Core v1.4.0` (`--warnings default` -> **0 warnings, 0 errors**).
 - **Memory Footprint:**
-  - **Flash:** `1,742,970 B` (`55%` of `3,145,728 B`, `app3M_fat9M_16MB`)
-  - **Static `DRAM0`:** `54,856 B` (`16%` of `327,680 B`, `<= 25%` ceiling)
-  - **Live Post-Setup Heap (`COM5`):** `DRAM0 free = 129,596 B` (`largest = 83,956 B`), `PSRAM free = 7,594,308 B`
+  - **Flash:** `1,842,962 B` (`58%` of `3,145,728 B`, `app3M_fat9M_16MB`)
+  - **Static `DRAM0`:** `58,472 B` (`17%` of `327,680 B`, `<= 25%` ceiling)
+  - **Live Post-Setup Heap (`COM5`):** `DRAM0 free = 117,368 B` (`largest = 75,764 B`), `PSRAM free = 7,516,220 B`
 - **Live Bench Checks (`COM5`, `115200 8N1`):**
-  - Clean boot in `~3.6 s`; runtime `SCAN` cleanly detects `0x20 0x25 0x51 0x5D 0x6B (5 devices)` in `165 ms`; `SNAP` appends `/logs/snapshots.csv`; `SHOT` saves & verifies `921,654 B` 24-bit LE-converted BMP screenshots on `SD_MMC`/`FFat`.
+  - `VER` (`fw=0.3.0`, `fic=1.4.0`), calibrated `BAT=4.104..4.119 V (94-95%)` via `fic_battery_adc`, `.txt` `FICLOG L1` SD logging (`/logs/session_*.txt` + `/logs/lifecycle.txt`), `http://dpm.local/` Web Portal v2 (`ota_ready=true`, `/api/info`, `/api/health`, `/api/logs`, `/api/files`), `SNAP` `/logs/snapshots.csv`, and `921,654 B` BMP `SHOT`.
 
 ---
 

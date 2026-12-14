@@ -2,7 +2,7 @@
 
 ## Ecosystem Role
 `Differential_Pressure_Meter` is the third instrument in the Waveshare ESP32-S3 Field Instrument family alongside `RTK_Rover` (`3.5B`) and `Magnetic_Field_Scanner` (`3.49 v3`), sharing:
-- **[`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`>= v1.3.0`):** `fic_i2c_bsp` dual-bus I2C recovery, `esp_io_expander_tca9554`, `fic_qmi8658`, `fic_pcf85063`, `fic_fs_manager`, `fic_ring_logger`, `fic_settings_json`, `fic_screenshot`, `fic_web_portal` (with `/api/health` & `/api/cmd`), `fic_ui_widgets`, and the generalized `diag/` platform (`fic_device_life`, `fic_log_ctrl`, `fic_cmd_router`, `fic_ui_sim`, `fic_stat_agg`).
+- **[`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`>= v1.4.0`):** `fic_i2c_bsp` dual-bus I2C recovery, `esp_io_expander_tca9554`, `fic_qmi8658`, `fic_pcf85063`, `fic_battery_adc`, `fic_fs_manager`, `fic_ring_logger`, `fic_settings_json`, `fic_screenshot`, `fic_web_portal` (Web Portal v2 offline SPA, batch delete, `GET /api/info`, `GET /api/logs`, `GET /api/health`, `POST /api/cmd`, dual-layer `FIC_APP_TAG` streaming `POST /api/ota`, `ESPmDNS` `dpm.local`), `fic_ui_widgets`, and the generalized `diag/` platform (`fic_device_life`, `fic_log_ctrl` `.txt` logs, `fic_cmd_router`, `fic_ui_sim`, `fic_stat_agg`).
 - **[`Field_Instrument_Reference`](https://github.com/rguilmet/field-instrument-reference):** Centralized third-party vendor datasheets and application notes (`ESP32-S3`, `W25Q128JVSI`, `Waveshare-ESP32-S3-Touch-LCD-2.8B`, `ST7701S`, `GT911`, `TCA9554`, `PCF85063`, `QMI8658C`, `SDP810`, `VEML7700`, `AS7341`).
 
 ## Software Module Map (`src/`)
@@ -12,7 +12,7 @@
 | `src/display_28b/` | `ST7701S` 3-wire SPI init + `SPI2` release, `480x640` RGB565 panel, `GT911` touch, LVGL v9.6 port, lock-free FB capture | `Field_Instrument_Core v1.3.0` |
 | `src/sdp810_driver/` | Native `fic_i2c_bsp` `SDP810` driver (`0x25`, CRC-8, bus hooks, dynamic scale factor, hot-plug tolerant) | `Field_Instrument_Core v1.3.0` |
 | `src/optical_drivers/` | Async non-blocking `VEML7700` (`0x10`) & `AS7341` (`0x39`, 2-bank SMUX + flicker) over `fic_i2c_bsp` | `Field_Instrument_Core v1.3.0` |
-| `src/dpm_sensors/` | `PCF85063` (with boot `OS` coin-cell check), `QMI8658C` tilt wrapper, `GPIO 4` median+EMA LiPo ADC & OCV LUT | Instrument-local / Core |
+| `src/dpm_sensors/` | `PCF85063` (with boot `OS` coin-cell check), `QMI8658C` tilt wrapper, shared `fic_battery_adc` LiPo telemetry wrapper (`v0.3.0`) | `Field_Instrument_Core v1.4.0` |
 | `src/dpm_audio/` | Priority-4 Core 1 non-blocking `beepQueue` pulsing `TCA9554 EXIO8` active buzzer | `Field_Instrument_Core v1.3.0` |
 | `src/dpm_math/` | Unit conversions, 10-step auto-range hysteresis, 5 presets, 64-bit Welford stats, Pitot flow, McCamy CCT | Instrument-local |
 | `src/settings_manager/` | Atomic JSON persistence (`minutesOffsetToUTC`, `timezone_label`, `remote_cmd_enabled`, `.tmp`/verify/`.bak`/`rename`) + `5 s` debounced save | Instrument-local |

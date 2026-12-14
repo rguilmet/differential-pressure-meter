@@ -2,6 +2,20 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.3.0] - 2026-12-14
+### Added
+- **Web Portal v2 Offline SPA, `http://dpm.local/` mDNS & Dual-Layer Wi-Fi OTA (`Field_Instrument_Core >= v1.4.0`, [`Differential_Pressure_Meter.ino`](Differential_Pressure_Meter.ino)):**
+  - Embedded `FIC_DEFINE_OTA_TAG(DPM_APP_ID, "ws28b", DPM_FW_SEMVER)` in flash `.rodata`/`.ctors` (`0 B` static `DRAM0`) and wired `mdns_hostname = "dpm"`, `app_id = DPM_APP_ID`, `board_id = "ws28b"`, and `ota_enabled = true` into `configure_web_portal()`.
+  - Enables the 4-tab zero-CDN Web Portal v2 SPA (`Files`, `Diagnostics`, `Live Logs`, `Remote Console`), checkbox batch delete with `settings.json` guard and active-log `409` protection, `GET /api/info`, `GET /api/logs`, and browser / [`fic_ota_push.py`](../libraries/Field_Instrument_Core/extras/tools/fic_ota_push.py) streaming `POST /api/ota`.
+
+### Changed
+- **Shared eFuse-Calibrated Battery ADC Helper (`src/dpm_sensors/dpm_sensors.cpp`):** Delegated `dpm_sensors_battery_sample()` to `fic_battery_adc_sample()` while preserving Waveshare 2.8B RGB backlight + Wi-Fi load modeling and persisted calibration/capacity settings.
+- **`FICLOG L1` `.txt` Log Format (`Field_Instrument_Core >= v1.4.0`):** Recompiling against `FIC v1.4.0` writes `/logs/session_YYYYMMDD_HHMMSS.txt` and `/logs/lifecycle.txt` for direct mobile/browser access.
+
+### Verified
+- `ci_compile_all.ps1 -Target Dpm -Jobs 1`: `0` warnings (`1,842,962 B` / `58%` Flash, `58,472 B` / `17%` static `DRAM0`), exported `Differential_Pressure_Meter.ino.bin` (`1,843,104 B`, `[APP=DPM BOARD=ws28b FW=0.3.0]`, SHA-256 `e08f340b9fc38118a338ffe37cd733915cb6c17233dfcc03b642ede33765fd54`).
+- Live `COM5` & `http://dpm.local/`: `VER` (`fw=0.3.0`, `fic=1.4.0`), `STATUS` (`BAT=4.104..4.119 V (94-95%)`), `DRAM0` free `117,368 B` idle / `64,784..66,716 B` with `WIFI=1`, `/logs/session_20261209_143125.txt` + `/logs/lifecycle.txt` active, `/api/info` (`ota_ready=true`), `/api/health`, `/api/logs`, and `/api/files`. *(Note: observed a pre-existing ESP-IDF `i2c_isr_receive_handler` Core 1 panic after `RGB_HEAL` / `I2C0 err=0x103` during `WIFI OFF` teardown, logged for follow-up investigation.)*
+
 ## [v0.2.2] - 2026-12-13
 ### Changed
 - **VFS-Mount-Safe SD Free-Space Queries (`Field_Instrument_Core >= v1.3.2`, [`src/storage/dpm_storage.cpp`](src/storage/dpm_storage.cpp)):** Replaced `SD_MMC.totalBytes()` / `SD_MMC.usedBytes()` in `query_fs_free_kb()`, `query_sd_free_mb()`, and `refresh_space_cache_locked()` with `fic_fs_get_space_bytes("/sdcard", ...)`, removing dependence on `SD_MMC` vs. `FFat` mount order (`"0:"`).

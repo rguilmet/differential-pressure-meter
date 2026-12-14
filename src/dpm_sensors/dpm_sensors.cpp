@@ -9,17 +9,17 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <bus/fic_i2c_bsp.h>
+#include <power/fic_battery_adc.h>
 #include <rtc/fic_pcf85063.h>
 #include <sensors/fic_qmi8658.h>
 
 // PCF85063A register 0x04 SECONDS bit 7 = OS (Oscillator Stop / coin-cell loss flag)
 #define PCF85063_REG_SECONDS 0x04U
 
-static bool  s_rtc_online    = false;
-static bool  s_rtc_valid     = false;
-static bool  s_imu_online    = false;
-static float s_bat_ema_v     = 0.0f;
-static bool  s_bat_ema_init  = false;
+static bool                 s_rtc_online    = false;
+static bool                 s_rtc_valid     = false;
+static bool                 s_imu_online    = false;
+static FicBatteryAdcState_t s_bat_adc_st    = {};
 
 static int16_t rtc_utc_offset_provider(void)
 {
@@ -28,29 +28,6 @@ static int16_t rtc_utc_offset_provider(void)
         off = (int16_t)(off + 60);
     }
     return off;
-}
-
-// 11-point LiPo single-cell open-circuit voltage LUT (resting discharge curve)
-static uint8_t lipo_voltage_to_pct(float v)
-{
-    static const float kV[11] = {
-        3.27f, 3.61f, 3.69f, 3.73f, 3.77f, 3.80f, 3.84f, 3.87f, 3.95f, 4.02f, 4.18f
-    };
-    static const uint8_t kP[11] = {
-        0, 5, 10, 20, 30, 40, 50, 60, 75, 88, 100
-    };
-    if (v <= kV[0]) return 0U;
-    if (v >= kV[10]) return 100U;
-    for (int i = 0; i < 10; i++) {
-        if (v <= kV[i + 1]) {
-            float frac = (v - kV[i]) / (kV[i + 1] - kV[i]);
-            float pct = (float)kP[i] + frac * (float)(kP[i + 1] - kP[i]);
-            if (pct < 0.0f) pct = 0.0f;
-            if (pct > 100.0f) pct = 100.0f;
-            return (uint8_t)(pct + 0.5f);
-        }
-    }
-    return 100U;
 }
 
 extern "C" void dpm_sensors_log_i2c0_scan(void)
@@ -280,40 +257,26 @@ extern "C" void dpm_sensors_battery_sample(float cal_factor, uint16_t capacity_m
         cal_factor = DPM_BAT_DEFAULT_CAL;
     }
 
-    // 9-sample insertion-sorted median rejects Wi-Fi/RGB switching spikes
-    int mv[9];
-    for (int i = 0; i < 9; i++) {
-        mv[i] = analogReadMilliVolts(FIC_WS28B_BAT_ADC_PIN);
-    }
-    for (int i = 1; i < 9; i++) {
-        int key = mv[i];
-        int j = i - 1;
-        while (j >= 0 && mv[j] > key) {
-            mv[j + 1] = mv[j];
-            j--;
-        }
-        mv[j + 1] = key;
-    }
-
-    const float v_raw = ((float)mv[4] * FIC_WS28B_BAT_DIV_RATIO / 1000.0f) / cal_factor;
-    if (!s_bat_ema_init) {
-        s_bat_ema_v = v_raw;
-        s_bat_ema_init = true;
-    } else {
-        s_bat_ema_v = s_bat_ema_v * 0.85f + v_raw * 0.15f;
-    }
-
-    const uint8_t pct = lipo_voltage_to_pct(s_bat_ema_v);
+    FicBatteryAdcCfg_t cfg;
+    fic_battery_adc_default_cfg(&cfg, FIC_WS28B_BAT_ADC_PIN, FIC_WS28B_BAT_DIV_RATIO);
+    cfg.cal_factor   = cal_factor;
+    cfg.ema_alpha    = 0.15f;
+    cfg.usb_likely_v = DPM_BAT_USB_LIKELY_V;
+    cfg.low_warn_v   = DPM_BAT_LOW_V;
+    cfg.crit_warn_v  = DPM_BAT_CRIT_V;
+    cfg.hyst_v       = 0.05f;
     // Approximate load model for Waveshare 2.8B RGB panel:
     // ~140 mA MCU/PSRAM/sensors + up to ~160 mA backlight + ~110 mA Wi-Fi portal
-    float load_ma = 140.0f + ((float)brightness_pct * 1.6f) + (wifi_active ? 110.0f : 0.0f);
-    float usable_mah = (float)(capacity_mah ? capacity_mah : DPM_BAT_DEFAULT_MAH) * 0.90f;
-    float est_hrs = (load_ma > 1.0f) ? (usable_mah * ((float)pct / 100.0f) / load_ma) : 0.0f;
+    cfg.load_ma      = 140.0f + ((float)brightness_pct * 1.6f) + (wifi_active ? 110.0f : 0.0f);
+    cfg.capacity_mah = capacity_mah ? capacity_mah : DPM_BAT_DEFAULT_MAH;
 
-    out->voltage_v = s_bat_ema_v;
-    out->pct = pct;
-    out->est_hours = est_hrs;
-    out->usb_likely = (s_bat_ema_v >= DPM_BAT_USB_LIKELY_V);
-    out->low_warn = (!out->usb_likely && s_bat_ema_v > 1.5f && s_bat_ema_v <= DPM_BAT_LOW_V);
-    out->crit_warn = (!out->usb_likely && s_bat_ema_v > 1.5f && s_bat_ema_v <= DPM_BAT_CRIT_V);
+    FicBatteryAdcReading_t reading;
+    fic_battery_adc_sample(&s_bat_adc_st, &cfg, &reading);
+
+    out->voltage_v  = reading.voltage_v;
+    out->pct        = reading.pct;
+    out->est_hours  = reading.est_hours;
+    out->usb_likely = reading.usb_likely;
+    out->low_warn   = reading.low_warn;
+    out->crit_warn  = reading.crit_warn;
 }
