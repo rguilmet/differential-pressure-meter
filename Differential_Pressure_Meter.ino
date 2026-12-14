@@ -334,6 +334,9 @@ static void portal_on_file_uploaded(const char *filename, const char *fs_key)
         dpm_settings_load();
         dpm_set_backlight_pwm(g_dpm_settings.brightness);
         fic_log_ctrl_set_tz(dpm_settings_get_effective_utc_offset_min(), g_dpm_settings.timezone_label);
+        if (g_dpm_settings.serial_log_enabled != dpm_storage_is_serial_log_active()) {
+            s_req_toggle_ser = true;
+        }
         dpm_post_toast("settings.json reloaded", 2000U);
     }
 }
@@ -1178,6 +1181,7 @@ static bool ui_act_zero(const char *a, char *out, size_t sz)     { (void)a; dpm_
 static bool ui_act_clr_zero(const char *a, char *out, size_t sz) { (void)a; dpm_request_clear_tare(); snprintf(out, sz, "clear zero queued"); return true; }
 static bool ui_act_hold(const char *a, char *out, size_t sz)     { (void)a; dpm_request_toggle_hold(); snprintf(out, sz, "hold=%d", s_hold_active ? 1 : 0); return true; }
 static bool ui_act_rec(const char *a, char *out, size_t sz)      { (void)a; dpm_request_toggle_log(); snprintf(out, sz, "rec toggle queued"); return true; }
+static bool ui_act_serlog(const char *a, char *out, size_t sz)   { (void)a; dpm_request_toggle_serial_log(); snprintf(out, sz, "serlog toggle queued"); return true; }
 static bool ui_act_snap(const char *a, char *out, size_t sz)     { (void)a; dpm_request_snapshot_point(); snprintf(out, sz, "snapshot queued"); return true; }
 static bool ui_act_wifi(const char *a, char *out, size_t sz)     { (void)a; dpm_request_wifi_toggle(); snprintf(out, sz, "wifi toggle queued"); return true; }
 static bool ui_act_rst(const char *a, char *out, size_t sz)      { (void)a; dpm_request_stats_reset(); snprintf(out, sz, "stats reset queued"); return true; }
@@ -1197,6 +1201,7 @@ static const FicUiActionDef_t kDpmUiActions[] = {
     { "CLR_ZERO", "Clear pressure zero tare",        ui_act_clr_zero },
     { "HOLD",     "Toggle pressure display hold",    ui_act_hold },
     { "REC",      "Toggle CSV recording",            ui_act_rec },
+    { "SERLOG",   "Toggle SD diagnostic session log", ui_act_serlog },
     { "SNAP",     "Append labeled snapshot CSV row", ui_act_snap },
     { "NEXT",     "Next screen tile",                ui_act_next },
     { "PREV",     "Previous screen tile",            ui_act_prev },
@@ -1308,8 +1313,8 @@ void setup()
         fic_device_life_note_utc_valid((uint32_t)time(NULL));
     }
 
-    // Activate unified L1 SD session & lifecycle logging whenever MicroSD is mounted
-    if (dpm_storage_is_sd_mounted()) {
+    // Activate unified L1 SD session logging only when enabled in settings.json (Tile 5 SER LOG)
+    if (dpm_storage_is_sd_mounted() && g_dpm_settings.serial_log_enabled) {
         (void)fic_log_ctrl_activate_sd(DPM_LOGS_DIR);
     }
 

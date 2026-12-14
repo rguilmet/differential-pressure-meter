@@ -2,6 +2,16 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.3.1] - 2026-12-14
+### Fixed & Added
+- **Opt-In Persistent SD Diagnostic Session Logging (`Differential_Pressure_Meter.ino`, `user_config.h`):**
+  - Gated boot `fic_log_ctrl_activate_sd(DPM_LOGS_DIR)` on persisted `g_dpm_settings.serial_log_enabled` (default `false` in `/settings.json`), preventing `/logs/session_*.txt` from growing continuously when powered on with `SER LOG: OFF`.
+  - Added `SERLOG` virtual UI action (`UI ACT SERLOG`) toggling `serial_log_enabled` through `dpm_request_toggle_serial_log()` and synced live SD session logging on `settings.json` portal upload.
+
+### Verified
+- `ci_compile_all.ps1 -Target Dpm -Jobs 1`: `0` warnings (`1,843,086 B` / `58%` Flash, `58,472 B` / `17%` static `DRAM0`), exported `Differential_Pressure_Meter.ino.bin` (`1,843,232 B`, `[APP=DPM BOARD=ws28b FW=0.3.1]`, SHA-256 `fd9ff43d4218634b81d39a00d97dc6dab14e88f7a775d1138fd49f911ec29a80`).
+- Live `COM5`: Verified `sd_log: false` default (`boot_n=19`), `UI ACT SERLOG` -> `sd_log: true` persisted across `REBOOT` (`/logs/session_20261214_212552.txt`), and `UI ACT SERLOG` -> `sd_log: false` persisted across `REBOOT` (`[PASS] Health thresholds clean`).
+
 ## [v0.3.0] - 2026-12-14
 ### Added
 - **Web Portal v2 Offline SPA, `http://dpm.local/` mDNS & Dual-Layer Wi-Fi OTA (`Field_Instrument_Core >= v1.4.0`, [`Differential_Pressure_Meter.ino`](Differential_Pressure_Meter.ino)):**

@@ -1,6 +1,6 @@
-# Differential Pressure & Light Meter (`v0.3.0`)
+# Differential Pressure & Light Meter (`v0.3.1`)
 
-![Version](https://img.shields.io/badge/Version-v0.3.0-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.3.1-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
 ![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.4.0-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)
@@ -46,13 +46,13 @@ Consistent neutral charcoal dark theme (`#121417` background, `#181C22` header, 
 
 ---
 
-## Verified Build & Bench Telemetry (`v0.3.0`)
+## Verified Build & Bench Telemetry (`v0.3.1`)
 
 - **Toolchain:** Arduino-ESP32 `3.3.12`, `LVGL 9.6.0`, `ArduinoJson 7.4.3`, `SensorLib 0.5.2`, `Field_Instrument_Core v1.4.0` (`--warnings default` -> **0 warnings, 0 errors**).
 - **Memory Footprint:**
-  - **Flash:** `1,842,962 B` (`58%` of `3,145,728 B`, `app3M_fat9M_16MB`)
+  - **Flash:** `1,843,086 B` (`58%` of `3,145,728 B`, `app3M_fat9M_16MB`)
   - **Static `DRAM0`:** `58,472 B` (`17%` of `327,680 B`, `<= 25%` ceiling)
-  - **Live Post-Setup Heap (`COM5`):** `DRAM0 free = 117,368 B` (`largest = 75,764 B`), `PSRAM free = 7,516,220 B`
+  - **Live Post-Setup Heap (`COM5`):** `DRAM0 free = 122,360 B` (`largest = 81,908 B`, `sd_log=false`), `PSRAM free = 7,511,992 B`
 - **Live Bench Checks (`COM5`, `115200 8N1`):**
   - `VER` (`fw=0.3.0`, `fic=1.4.0`), calibrated `BAT=4.104..4.119 V (94-95%)` via `fic_battery_adc`, `.txt` `FICLOG L1` SD logging (`/logs/session_*.txt` + `/logs/lifecycle.txt`), `http://dpm.local/` Web Portal v2 (`ota_ready=true`, `/api/info`, `/api/health`, `/api/logs`, `/api/files`), `SNAP` `/logs/snapshots.csv`, and `921,654 B` BMP `SHOT`.
 
