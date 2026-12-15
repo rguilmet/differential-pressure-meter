@@ -2,6 +2,14 @@
 
 All notable changes to `Differential_Pressure_Meter` are documented in this file.
 
+## [v0.3.2] - 2026-12-14
+### Changed & Added
+- **Extracted `src/diag/` Module (`src/diag/dpm_diag.h`, `src/diag/dpm_diag.cpp`, `Differential_Pressure_Meter.ino`, `src/dpm_api.h`):**
+  - Moved `run_screenshot_capture`, `dpm_health_ext_json`, `dpm_tasks_hwm_cb`, `dpm_list_dir_cb`, all `13` custom `fic_cmd_router` CLI handlers (`kDpmExtCmds`), and all `13` virtual UI actions (`kDpmUiActions`) out of `Differential_Pressure_Meter.ino` into `src/diag/dpm_diag.{h,cpp}`, wiring `dpm_diag_init_router(s_sensor_task_h, s_uifeed_task_h)` immediately after task creation so valid task handles are registered for `STACK`/`STATUS`.
+- **Canonical Template & Security Alignment (`docs/project_retrospective.md`, `examples/settings.sample.json`, `scripts/`):**
+  - Authored [`docs/project_retrospective.md`](docs/project_retrospective.md) capturing Waveshare 2.8B hardware, I2C0 async polling, RGB GDMA/FFat, and `Field_Instrument_Core` convergence lessons.
+  - Added [`examples/settings.sample.json`](examples/settings.sample.json) and synced canonical `scripts/check_secrets.py` (`v1.2.0`) and `scripts/install_git_hooks.py` (`v1.2.0`).
+
 ## [v0.3.1] - 2026-12-14
 ### Fixed & Added
 - **Opt-In Persistent SD Diagnostic Session Logging (`Differential_Pressure_Meter.ino`, `user_config.h`):**

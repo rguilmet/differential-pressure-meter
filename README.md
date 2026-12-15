@@ -1,6 +1,6 @@
-# Differential Pressure & Light Meter (`v0.3.1`)
+# Differential Pressure & Light Meter (`v0.3.2`)
 
-![Version](https://img.shields.io/badge/Version-v0.3.1-blue.svg)
+![Version](https://img.shields.io/badge/Version-v0.3.2-blue.svg)
 ![Hardware](https://img.shields.io/badge/Hardware-Waveshare%20ESP32--S3--Touch--LCD--2.8B-0284c7.svg)
 ![Core](https://img.shields.io/badge/Field__Instrument__Core-v1.4.0-10b981.svg)
 ![License](https://img.shields.io/badge/License-MIT-slate.svg)

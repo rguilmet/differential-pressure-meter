@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-install_git_hooks.py - Installs the pre-push security verification hook
-into the local .git/hooks directory.
+install_git_hooks.py - Canonical pre-push security hook installer
+for Field_Instrument_Core and derived Field Instrument repositories.
 """
 
 import os
 import sys
 
 __filename__ = os.path.basename(__file__)
-__version__ = "v1.0.0"
+__version__ = "v1.2.0"
 
 PRE_PUSH_HOOK_CONTENT = """#!/bin/sh
 # Git pre-push hook: Run scripts/check_secrets.py before pushing to remote
@@ -18,6 +18,7 @@ if [ -f "scripts/check_secrets.py" ]; then
     RESULT=$?
     if [ $RESULT -ne 0 ]; then
         echo "[pre-push] Push REJECTED: Secrets or private data violations detected."
+        echo "[pre-push] Please scrub forbidden patterns or references before pushing."
         exit 1
     fi
 fi
@@ -40,7 +41,7 @@ def main():
 
     try:
         os.chmod(pre_push_path, 0o755)
-    except OSError:
+    except Exception:
         pass
 
     print(f"[OK] Installed pre-push hook: {pre_push_path}")

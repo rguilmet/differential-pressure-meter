@@ -9,6 +9,7 @@
 | Module | Responsibility | Core Graduation Target |
 | :--- | :--- | :--- |
 | `src/dpm_api.h` | Shared enums, `DpmSettings_t`, `DpmSnapshot_t`, cross-task API | Instrument-local |
+| `src/diag/` | Extracted `fic_cmd_router` CLI handlers, `HEALTH` JSON callback, virtual `UI` actions, screenshot helper | Instrument-local (`fic_cmd_router` / `fic_ui_sim`) |
 | `src/display_28b/` | `ST7701S` 3-wire SPI init + `SPI2` release, `480x640` RGB565 panel, `GT911` touch, LVGL v9.6 port, lock-free FB capture | `Field_Instrument_Core v1.3.0` |
 | `src/sdp810_driver/` | Native `fic_i2c_bsp` `SDP810` driver (`0x25`, CRC-8, bus hooks, dynamic scale factor, hot-plug tolerant) | `Field_Instrument_Core v1.3.0` |
 | `src/optical_drivers/` | Async non-blocking `VEML7700` (`0x10`) & `AS7341` (`0x39`, 2-bank SMUX + flicker) over `fic_i2c_bsp` | `Field_Instrument_Core v1.3.0` |

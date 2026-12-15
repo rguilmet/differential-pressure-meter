@@ -309,6 +309,8 @@ void dpm_request_set_rtc_local(uint16_t year, uint8_t month, uint8_t day,
                                uint8_t hour, uint8_t minute, uint8_t second);
 void dpm_set_backlight_pwm(uint8_t brightness_pct);
 void dpm_beep(DpmBeepPattern_t pattern);
+bool dpm_is_hold_active(void);
+bool dpm_is_screen_dimmed(void);
 
 // Toast feedback banner on LVGL top layer (thread-safe flag polled by UI task)
 void dpm_post_toast(const char *msg, uint32_t duration_ms);
