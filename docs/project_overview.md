@@ -1,4 +1,4 @@
-# Project Overview — `Differential_Pressure_Meter`
+# Project Overview -- `Differential_Pressure_Meter`
 
 ## Ecosystem Role
 `Differential_Pressure_Meter` is the third instrument in the Waveshare ESP32-S3 Field Instrument family alongside `RTK_Rover` (`3.5B`) and `Magnetic_Field_Scanner` (`3.49 v3`), sharing:

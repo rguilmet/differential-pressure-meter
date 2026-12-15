@@ -1,4 +1,4 @@
-# User Manual — Differential Pressure & Light Meter (`DPM-28B`)
+# User Manual -- Differential Pressure & Light Meter (`DPM-28B`)
 
 ## 1. Overview
 `Differential_Pressure_Meter` turns a Waveshare `ESP32-S3-Touch-LCD-2.8B` (`480x640` portrait touchscreen, `3000 mAh` LiPo, `PCF85063` RTC + coin cell) into a standalone handheld differential pressure, airflow, ambient lux, and spectral light field instrument.
@@ -8,7 +8,7 @@ Hold the unit in **portrait orientation with the USB-C port and external sensor 
 ---
 
 ## 2. Pluggable External Sensors (Bottom `SH1.0-4P` `I2C` Header)
-All external probes are auto-detected at boot (and every `5 s` in the background, or manually via **SETUP -> `RESCAN I2C`**). None are required to boot — status badges **`P`**, **`L`**, and **`S`** in the top bar light up when each sensor is online:
+All external probes are auto-detected at boot (and every `5 s` in the background, or manually via **SETUP -> `RESCAN I2C`**). None are required to boot -- status badges **`P`**, **`L`**, and **`S`** in the top bar light up when each sensor is online:
 
 | Badge | Sensor | 7-bit Addr | Measurement |
 | :---: | :--- | :---: | :--- |
@@ -45,7 +45,7 @@ All external probes are auto-detected at boot (and every `5 s` in the background
 Swipe horizontally or tap the bottom bar pills:
 - **`MTR` (Tile 0):** Bidirectional 240-deg analog gauge (green target zone, blue min/max envelope arc, amber EMA tick, white needle), large digital primary readout + secondary unit + temperature, `MIN / AVG / MAX` strip, 60 s sparkline, and quick buttons (`<`, `AUTO`, `>`, `ZERO`, `RST`, `HOLD`, `REC`).
 - **`GRF` (Tile 1):** Full-height scrolling trend chart (`30s`, `2m`, `10m`, `30m`), min/max envelope, `Y-AUTO` lock, `PAUSE`, and window span summary.
-- **`STA` (Tile 2):** 64-bit Welford session statistics (`MEAN`, `STDDEV`, `RMS`, `P-P`, sample & clip counts), SDP810 product/serial ID, alarm threshold editor (`LOW`/`HIGH`), and Pitot velocity/flow calculator (`4"`–`12"` round duct presets + K-factor).
+- **`STA` (Tile 2):** 64-bit Welford session statistics (`MEAN`, `STDDEV`, `RMS`, `P-P`, sample & clip counts), SDP810 product/serial ID, alarm threshold editor (`LOW`/`HIGH`), and Pitot velocity/flow calculator (`4"`-`12"` round duct presets + K-factor).
 - **`LGT` (Tile 3):** Dual-subtab optical meter: **`LUX (VEML7700)`** (lux, foot-candles, relative `%` reference, min/avg/max, sparkline) and **`SPECTRUM (AS7341)`** (color-coded `415-680 nm` + `CLR` + `NIR` bars, uncalibrated CCT estimate, `100/120 Hz` AC flicker detection, breakout LED toggle).
 - **`LVL` (Tile 4):** Dual-axis bullseye bubble level (`1 / 2 / 5 / 10 / 15 deg` rings), `PITCH` / `ROLL`, `TARE LEVEL` / `CLEAR TARE`, and raw `QMI8658C` accel/gyro/die-temp.
 - **`LOG` (Tile 5):** SD/FFat free space, mode (`PRESSURE` / `LIGHT` / `COMBINED`), rate (`1..50 Hz`), `START/STOP RECORDING`, one-tap labeled **`SNAPSHOT`** point logger (`/logs/snapshots.csv`), preset-aware 6-tag grid, **`SER LOG: OFF/ON`** persistent diagnostic session log toggle (`serial_log_enabled` in `/settings.json`, default `OFF` so `/logs/session_*.txt` does not grow across unattended boots; also controllable via `UI ACT SERLOG` or `LOGCFG sd on|off`), and auto-log-on-boot toggle.

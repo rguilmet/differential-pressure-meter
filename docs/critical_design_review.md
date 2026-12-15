@@ -1,4 +1,4 @@
-# Critical Design Review — `Differential_Pressure_Meter`
+# Critical Design Review -- `Differential_Pressure_Meter`
 
 ## Key Architectural Risks & Mitigations
 

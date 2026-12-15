@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "Differential_Pressure_Meter: ESP32-S3 Differential Pressure, Air Velocity & Spectral Light Meter"
+message: "If you use this firmware, scripts, or documentation, please cite it using the metadata below. Firmware and scripts are MIT licensed; authored documentation is CC-BY-4.0 licensed."
+type: software
+authors:
+  - family-names: "Guilmet"
+    given-names: "Roland"
+    alias: "rguilmet"
+repository-code: "https://github.com/rguilmet/differential-pressure-meter"
+url: "https://github.com/rguilmet/differential-pressure-meter"
+license: "MIT"
+version: "0.3.2"
+date-released: "2026-12-15"
+keywords:
+  - "differential-pressure"
+  - "sdp810"
+  - "as7341"
+  - "esp32-s3"
+  - "open-hardware"

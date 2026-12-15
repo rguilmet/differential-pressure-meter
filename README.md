@@ -7,7 +7,7 @@
 
 Standalone precision handheld **Differential Pressure, Air Velocity/CFM, and Ambient/Spectral Light Meter** built on the **Waveshare ESP32-S3-Touch-LCD-2.8B** (`480x640` portrait, USB port down, external `I2C0` sensor header bottom), powered by **FreeRTOS**, **LVGL v9.6.0**, and [`Field_Instrument_Core`](https://github.com/rguilmet/field-instrument-core) (`v1.4.0`).
 
-Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelope / house-to-outside ΔP**, **radon fan draw** (`+/-500 Pa` / `+/-2.007 inH2O`), **Pitot air velocity & CFM**, plus **ambient lux & 11-channel spectral/flicker analysis**.
+Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelope / house-to-outside dP**, **radon fan draw** (`+/-500 Pa` / `+/-2.007 inH2O`), **Pitot air velocity & CFM**, plus **ambient lux & 11-channel spectral/flicker analysis**.
 
 ---
 
@@ -20,7 +20,7 @@ Designed for **woodstove draft diagnostics** (`-12..-25 Pa`), **building envelop
 | **IO Expander & Audio** | `TCA9554PWR` (`I2C0`) + Active Buzzer | `0x20`, `EXIO8` (bit 7 OUT), `EXIO5..7` (`IMU/RTC INT` INPUTs) | LCD/Touch/SD reset/CS & Priority-4 tactile/alarm beeps |
 | **IMU / Bubble Level** | `QMI8658C` 6-DOF (`I2C0`) | `0x6B` (`syncSmpl` 31.25 Hz) | Dual-axis zero-tare bullseye bubble level |
 | **Real-Time Clock** | `PCF85063ATL` (`I2C0`) + Coin Cell | `0x51` (`OS` bit check in reg `0x04`) | Accurate ISO-8601 CSV/screenshot timestamps |
-| **Diff. Pressure** *(ext)* | Sensirion `SDP810-500Pa` (`I2C0`) | `0x25` (`0x3615` / `0x361E` / `0x3603`, CRC-8) | `+/-500 Pa` (`+/-2.007 inH2O`) ΔP + air temperature |
+| **Diff. Pressure** *(ext)* | Sensirion `SDP810-500Pa` (`I2C0`) | `0x25` (`0x3615` / `0x361E` / `0x3603`, CRC-8) | `+/-500 Pa` (`+/-2.007 inH2O`) dP + air temperature |
 | **Ambient Lux** *(ext)* | Vishay `VEML7700` (`I2C0`) | `0x10` (async auto-gain/IT + high-lux poly) | `0..~120 klux` / `fc` / `% REL` light meter |
 | **11-Ch Spectral** *(ext)* | ams OSRAM `AS7341` (`I2C0`) | `0x39` (async 2-bank SMUX + FD) | `415..680 nm`, Clear, NIR, approx. CCT, `100/120 Hz` flicker |
 | **Storage** | 1-bit `SD_MMC` + internal `FFat` fallback | `CLK=2`, `CMD=1`, `D0=42`, `D3=EXIO4` | PSRAM-ring CSV streams, snapshots, `921,654 B` BMP shots |
@@ -36,7 +36,7 @@ Consistent neutral charcoal dark theme (`#121417` background, `#181C22` header, 
 
 | Tile | View | Highlights |
 |---|---|---|
-| **1/7: Meter** | Primary ΔP HUD | Custom vector 240-deg arc gauge, green preset target zones, min/max envelope + EMA tick, `48 pt` primary + `24 pt` secondary readouts, 60s sparkline, **horizontally scrollable big-button action bar** (`ZERO`, `HOLD`, `REC`, `AUTO`, `RNG -`, `RNG +`, `RST`) |
+| **1/7: Meter** | Primary dP HUD | Custom vector 240-deg arc gauge, green preset target zones, min/max envelope + EMA tick, `48 pt` primary + `24 pt` secondary readouts, 60s sparkline, **horizontally scrollable big-button action bar** (`ZERO`, `HOLD`, `REC`, `AUTO`, `RNG -`, `RNG +`, `RST`) |
 | **2/7: Graph** | 30-min Envelope Chart | `30s` / `2m` / `10m` / `30m` windows, `AUTO Y` / `PAUSE`, min/max/inst/EMA curves |
 | **3/7: Stats** | Welford Analytics & Pitot | 64-bit Welford `MEAN/MIN/MAX/P-P/STDDEV/RMS`, low/high alarms, Pitot velocity (`FPM`/`m/s`) & duct presets (`4"`..`12"` round, `K`-factor) |
 | **4/7: Light** | Optical / Spectral | `LUX` (`VEML7700` fc/rel/min/avg/max + trend) & `SPEC` (`AS7341` 10-bar spectrum, CCT est, `100/120 Hz` flicker, sensor LED) |
@@ -74,3 +74,11 @@ python scripts/check_secrets.py
 
 * **USB-CDC CLI (`115200 8N1`):** `HELP`, `STATUS`, `SCAN`, `ZERO`, `RST`, `SHOT`, `SNAP`, `LOG`, `TILE <0..6>`, `WIFI`, `SETTIME YYYY-MM-DD HH:MM:SS`, `LS`.
 * **Documentation:** [User Manual](docs/user_manual.md) | [Project Overview](docs/project_overview.md) | [Critical Design Review](docs/critical_design_review.md) | [Scripts](scripts/README.md) | [Changelog](CHANGELOG.md)
+
+---
+
+## Licensing & Attribution
+
+* **Firmware & Host Tooling (`src/`, `scripts/`):** Licensed under the [MIT License](LICENSE).
+* **Authored Documentation (`docs/`):** Licensed under [Creative Commons Attribution 4.0 International (CC-BY-4.0)](https://creativecommons.org/licenses/by/4.0/).
+* **Author Attribution:** Roland Guilmet (`rguilmet`) -- see [`CITATION.cff`](CITATION.cff).
